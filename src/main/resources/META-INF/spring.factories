@@ -1,0 +1,5 @@
+org.springframework.boot.EnvironmentPostProcessor=\
+com.ethlo.spring.configreporter.ConfigUsageEnvironmentPostProcessor
+
+org.springframework.context.ApplicationContextInitializer=\
+com.ethlo.spring.configreporter.ConfigUsageContextInitializer

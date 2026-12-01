@@ -1,4 +1,7 @@
-# spring-config-reporter
+# Spring Config Reporter
+[![Maven Central](https://img.shields.io/maven-central/v/com.ethlo.spring/spring-config-reporter.svg)](https://search.maven.org/artifact/com.ethlo.spring/spring-config-reporter)
+[![License](https://img.shields.io/github/license/ethlo/spring-config-reporter)](LICENSE)
+[![Build](https://github.com/ethlo/spring-config-reporter/actions/workflows/build.yml/badge.svg)](https://github.com/ethlo/spring-config-reporter/actions/workflows/build.yml)
 
 Drop-in Spring Boot 4.x library that tells you, for every configuration property your application loads:
 
@@ -8,13 +11,13 @@ Drop-in Spring Boot 4.x library that tells you, for every configuration property
 
 No code or annotations needed: add the dependency and it activates through Spring Boot auto-configuration.
 
-## Usage
+## Maven artifact
 
 ```xml
 <dependency>
     <groupId>com.ethlo.spring</groupId>
     <artifactId>spring-config-reporter</artifactId>
-    <version>0.1.0-SNAPSHOT</version>
+    <version>1.0.0</version>
 </dependency>
 ```
 
@@ -102,4 +105,8 @@ The endpoint can expose configuration values, so secure it like the `env` endpoi
 mvn verify
 ```
 
-Requires Java 17 or later. Built and tested against Spring Boot 4.2.0.
+Requires Java 17 or later. Built against Spring Boot 4.0.x and tested on 4.0 and 4.2.
+
+## Releasing
+
+Push a tag `vX.Y.Z`. The release workflow sets the version from the tag, signs and publishes to Maven Central, and updates the version in this README. See [CHANGELOG.md](CHANGELOG.md).

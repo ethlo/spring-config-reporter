@@ -1,4 +1,10 @@
-target/
-.idea/
+bin
+target
+.settings
+.project
+.classpath
+.springBeans
+pom.xml.versionsBackup
 *.iml
-.vscode/
+.idea
+.vscode
