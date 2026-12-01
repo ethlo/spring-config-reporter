@@ -79,7 +79,7 @@ The endpoint can expose configuration values, so secure it like the `env` endpoi
 |---|---|
 | `OVERRIDES_CLASSPATH_DEFAULT` | The value comes from a higher-precedence source (env, command line, external file...) and differs from what is packaged on the classpath. |
 | `DIFFERS_FROM_CODE_DEFAULT` | The value differs from the default defined in code. |
-| `SAME_AS_DEFAULT` | The value equals a known default, so the setting is redundant. Equivalent notations count as equal (`30s` and `PT30S`, `1KB` and `1024B`). |
+| `SAME_AS_DEFAULT` | The value equals a known default, so the setting is redundant. Text settings must match exactly. For typed settings (numbers, booleans, durations, data sizes, enums) equivalent notations count as equal, such as `30s` and `PT30S` or `TRUE` and `true`. |
 | `CLASSPATH_ONLY` | Set only in a classpath file, with no code default to compare with. |
 | `NO_KNOWN_DEFAULT` | No default is known. |
 
@@ -89,6 +89,7 @@ The endpoint can expose configuration values, so secure it like the `env` endpoi
 * A `ConfigurationPropertiesBindHandlerAdvisor` records properties bound to `@ConfigurationProperties` beans (Boot binds those directly against the property sources).
 * A `BeanPostProcessor` collects `@Value` references and defaults, and the `@ConfigurationProperties` classes in use. Code defaults come from a fresh instance of each JavaBean-style class, or `@DefaultValue` on constructor-bound classes.
 * Reading values for the report itself is never counted as usage.
+* Placeholders such as `${TIMEOUT:30s}` are resolved before values are compared. The report shows the resolved value, and the value as written as `rawValue`.
 
 ## Limitations
 

@@ -13,6 +13,7 @@ import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 
 import org.springframework.boot.context.properties.source.ConfigurationProperty;
+import org.springframework.boot.context.properties.source.ConfigurationPropertyName;
 import org.springframework.boot.context.properties.source.ConfigurationPropertySource;
 import org.springframework.boot.context.properties.source.ConfigurationPropertySources;
 import org.springframework.boot.context.properties.source.IterableConfigurationPropertySource;
@@ -38,7 +39,9 @@ public class ConfigUsageReporter
     private static final List<String> DEFAULT_KEYS_TO_MASK = List.of("password", "secret", "key", "token",
             "credential", "vcap_services", "sun.java.command");
 
-    private static final Pattern URI_USERINFO = Pattern.compile("^([a-zA-Z][a-zA-Z0-9+.-]*://[^:/@]*:)([^@/]+)(@.*)$");
+    // user:password@ in any URI, anywhere in the value (also in comma-separated lists)
+    private static final Pattern URI_USERINFO = Pattern
+            .compile("([a-zA-Z][a-zA-Z0-9+.-]*://[^\\s:/@,;]*:)([^\\s@/,;]+)(@)");
 
     private final ConfigurableEnvironment environment;
 
@@ -49,6 +52,8 @@ public class ConfigUsageReporter
     private final ConfigReporterProperties properties;
 
     private volatile @Nullable CodeDefaults codeDefaults;
+
+    private volatile @Nullable String codeDefaultsVersion;
 
     ConfigUsageReporter(ConfigurableEnvironment environment, ConfigUsageTracker tracker,
             ConfigUsageBeanPostProcessor beanPostProcessor, ConfigReporterProperties properties)
@@ -71,15 +76,8 @@ public class ConfigUsageReporter
     private ConfigUsageReport doGenerate()
     {
         CodeDefaults defaults = getCodeDefaults();
-        Map<String, List<Entry>> loaded = collectLoadedProperties();
         Map<String, ConfigUsageTracker.Access> accesses = this.tracker.getAccesses();
-        // Include properties read from sources that cannot be enumerated
-        accesses.forEach((name, access) -> loaded.computeIfAbsent(name, (n) -> {
-            List<Entry> entries = new ArrayList<>();
-            entries.add(new Entry(String.valueOf(access.sourceName), access.origin, access.lastValue, false,
-                    isSystemSource(access.sourceName)));
-            return entries;
-        }));
+        Map<String, List<Entry>> loaded = collectProperties(accesses);
         List<PropertyReport> reports = new ArrayList<>();
         for (Map.Entry<String, List<Entry>> property : loaded.entrySet())
         {
@@ -107,18 +105,19 @@ public class ConfigUsageReporter
     {
         Entry effective = entries.get(0);
         Entry classpath = entries.stream().filter(Entry::classpath).findFirst().orElse(null);
+        CodeDefaults.CodeDefault code = defaults.get(name);
         boolean effectiveIsClasspath = classpath == effective;
         DefaultValue classpathDefault = null;
         if (classpath != null)
         {
-            classpathDefault = new DefaultValue(mask(name, classpath.value()),
+            classpathDefault = new DefaultValue(mask(name, classpath.resolved()),
                     (classpath.origin() != null) ? classpath.origin() : classpath.source(),
-                    ValueComparator.isEquivalent(effective.value(), classpath.value()));
+                    ValueComparator.isEquivalent(effective.resolved(), classpath.resolved(),
+                            (code != null) ? code.type() : null));
         }
-        CodeDefaults.CodeDefault code = defaults.get(name);
         DefaultValue codeDefault = (code != null)
                 ? new DefaultValue(mask(name, code.value()), code.source(),
-                        ValueComparator.isEquivalent(effective.value(), code.value()))
+                        ValueComparator.isEquivalent(effective.resolved(), code.value(), code.type()))
                 : null;
         DefaultStatus status = status(effectiveIsClasspath, classpathDefault, codeDefault);
         List<SourceValue> shadowed = entries.stream()
@@ -126,7 +125,8 @@ public class ConfigUsageReporter
                 .map((e) -> new SourceValue(e.source(), e.origin(), mask(name, e.value())))
                 .toList();
         Set<String> references = this.tracker.getValueReferences().getOrDefault(name, Collections.emptySet());
-        return new PropertyReport(name, mask(name, effective.value()), usage != Usage.NONE, usage,
+        String rawValue = (effective.value() != effective.resolved()) ? mask(name, effective.value()) : null;
+        return new PropertyReport(name, mask(name, effective.resolved()), rawValue, usage != Usage.NONE, usage,
                 (access != null) ? access.count.get() : 0, effective.source(), effective.origin(), shadowed,
                 classpathDefault, codeDefault, status, List.copyOf(references), defaults.getDeprecation(name),
                 defaults.getDescription(name));
@@ -175,43 +175,97 @@ public class ConfigUsageReporter
         return this.properties.getExcludePrefixes().stream().anyMatch(name::startsWith);
     }
 
-    private Map<String, List<Entry>> collectLoadedProperties()
+    private Map<String, List<Entry>> collectProperties(Map<String, ConfigUsageTracker.Access> accesses)
     {
-        Map<String, List<Entry>> result = new LinkedHashMap<>();
+        List<SourceInfo> sources = new ArrayList<>();
+        Map<String, ConfigurationPropertyName> names = new LinkedHashMap<>();
         for (ConfigurationPropertySource source : ConfigurationPropertySources
                 .from(this.environment.getPropertySources()))
         {
-            if (!(source instanceof IterableConfigurationPropertySource iterable))
-            {
-                continue;
-            }
             Object underlying = source.getUnderlyingSource();
             String sourceName = (underlying instanceof PropertySource<?> ps) ? ps.getName() : String.valueOf(source);
             if (ConfigUsageTracker.MARKER_SOURCE_NAME.equals(sourceName))
             {
                 continue;
             }
-            boolean classpath = isClasspathSource(sourceName);
-            boolean system = isSystemSource(sourceName);
+            sources.add(new SourceInfo(source, sourceName, isClasspathSource(sourceName), isSystemSource(sourceName)));
+            if (source instanceof IterableConfigurationPropertySource iterable)
+            {
+                try
+                {
+                    iterable.stream().forEach((name) -> names.putIfAbsent(name.toString(), name));
+                }
+                catch (RuntimeException ex)
+                {
+                    // Skip sources that cannot be enumerated
+                }
+            }
+        }
+        for (String accessed : accesses.keySet())
+        {
+            if (!names.containsKey(accessed))
+            {
+                ConfigurationPropertyName name = ConfigurationPropertyName.ofIfValid(accessed);
+                if (name != null)
+                {
+                    names.put(accessed, name);
+                }
+            }
+        }
+        // Resolve every name against all sources in precedence order, including sources that cannot be
+        // enumerated, so the first entry is always the effective value
+        Map<String, List<Entry>> result = new LinkedHashMap<>();
+        for (Map.Entry<String, ConfigurationPropertyName> name : names.entrySet())
+        {
+            List<Entry> entries = new ArrayList<>();
+            for (SourceInfo source : sources)
+            {
+                ConfigurationProperty property;
+                try
+                {
+                    property = source.source().getConfigurationProperty(name.getValue());
+                }
+                catch (RuntimeException ex)
+                {
+                    continue;
+                }
+                if (property != null)
+                {
+                    entries.add(new Entry(source.name(),
+                            (property.getOrigin() != null) ? property.getOrigin().toString() : null,
+                            property.getValue(), resolve(property.getValue()), source.classpath(),
+                            source.system()));
+                }
+            }
+            if (entries.isEmpty())
+            {
+                ConfigUsageTracker.Access access = accesses.get(name.getKey());
+                if (access == null)
+                {
+                    continue;
+                }
+                entries.add(new Entry(String.valueOf(access.sourceName), access.origin, access.lastValue,
+                        resolve(access.lastValue), false, isSystemSource(access.sourceName)));
+            }
+            result.put(name.getKey(), entries);
+        }
+        return result;
+    }
+
+    private @Nullable Object resolve(@Nullable Object value)
+    {
+        if (value instanceof String text && text.contains("${"))
+        {
             try
             {
-                iterable.stream().forEach((name) -> {
-                    ConfigurationProperty property = source.getConfigurationProperty(name);
-                    if (property != null)
-                    {
-                        result.computeIfAbsent(name.toString(), (n) -> new ArrayList<>())
-                                .add(new Entry(sourceName,
-                                        (property.getOrigin() != null) ? property.getOrigin().toString() : null,
-                                        property.getValue(), classpath, system));
-                    }
-                });
+                return this.environment.resolvePlaceholders(text);
             }
             catch (RuntimeException ex)
             {
-                // Skip sources that cannot be enumerated
+                return value;
             }
         }
-        return result;
+        return value;
     }
 
     private List<String> propertySourceNames()
@@ -243,17 +297,21 @@ public class ConfigUsageReporter
 
     private CodeDefaults getCodeDefaults()
     {
+        // Lazily created beans can add @ConfigurationProperties classes and @Value defaults at any time
+        String version = this.beanPostProcessor.getPropertiesClasses().size() + "/"
+                + this.tracker.getValueDefaults().size();
         CodeDefaults defaults = this.codeDefaults;
-        if (defaults == null || this.tracker.getStartupCompleted() == null)
+        if (defaults == null || !version.equals(this.codeDefaultsVersion))
         {
             ClassLoader classLoader = Thread.currentThread().getContextClassLoader();
             if (classLoader == null)
             {
                 classLoader = ConfigUsageReporter.class.getClassLoader();
             }
-            defaults = CodeDefaults.load(classLoader, this.beanPostProcessor.getPropertiesClasses().values(),
+            defaults = CodeDefaults.load(classLoader, this.beanPostProcessor.getPropertiesClasses(),
                     this.tracker.getValueDefaults(), this.tracker.getValueReferences());
             this.codeDefaults = defaults;
+            this.codeDefaultsVersion = version;
         }
         return defaults;
     }
@@ -281,7 +339,7 @@ public class ConfigUsageReporter
                 {
                     return MASK;
                 }
-                return URI_USERINFO.matcher(text).replaceFirst("$1" + MASK + "$3");
+                return URI_USERINFO.matcher(text).replaceAll("$1" + MASK + "$3");
         }
     }
 
@@ -306,8 +364,12 @@ public class ConfigUsageReporter
         return new Summary(reports.size(), used, reports.size() - used, differs, same, none, deprecated);
     }
 
-    private record Entry(String source, @Nullable String origin, @Nullable Object value, boolean classpath,
-            boolean systemSource)
+    private record SourceInfo(ConfigurationPropertySource source, String name, boolean classpath, boolean system)
+    {
+    }
+
+    private record Entry(String source, @Nullable String origin, @Nullable Object value, @Nullable Object resolved,
+            boolean classpath, boolean systemSource)
     {
     }
 }

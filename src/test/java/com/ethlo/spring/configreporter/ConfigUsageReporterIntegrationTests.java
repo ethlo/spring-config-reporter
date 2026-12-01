@@ -12,12 +12,14 @@ import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.core.env.PropertySource;
 import org.springframework.core.env.StandardEnvironment;
 import org.springframework.core.env.SystemEnvironmentPropertySource;
 
 import com.ethlo.spring.configreporter.ConfigUsageReport.DefaultStatus;
 import com.ethlo.spring.configreporter.ConfigUsageReport.PropertyReport;
 import com.ethlo.spring.configreporter.ConfigUsageReport.Usage;
+import com.ethlo.spring.configreporter.app.LazyBean;
 import com.ethlo.spring.configreporter.app.TestApplication;
 import com.ethlo.spring.configreporter.app.ValueBean;
 
@@ -38,6 +40,15 @@ class ConfigUsageReporterIntegrationTests
         environment.getPropertySources()
                 .addFirst(new SystemEnvironmentPropertySource("test-systemEnvironment",
                         Map.of("DEMO_COUNT", "5", "UNRELATED_VARIABLE", "x")));
+        // A higher-precedence source that cannot be enumerated
+        environment.getPropertySources().addFirst(new PropertySource<Object>("custom-non-enumerable", new Object())
+        {
+            @Override
+            public Object getProperty(String name)
+            {
+                return "app.region".equals(name) ? "custom-region" : null;
+            }
+        });
         SpringApplication application = new SpringApplication(TestApplication.class);
         application.setWebApplicationType(WebApplicationType.NONE);
         application.setEnvironment(environment);
@@ -94,6 +105,15 @@ class ConfigUsageReporterIntegrationTests
     }
 
     @Test
+    void placeholdersAreResolvedBeforeComparing()
+    {
+        PropertyReport timeout = property("demo.timeout");
+        assertThat(timeout.value()).isEqualTo("30s");
+        assertThat(timeout.rawValue()).isEqualTo("${DEMO_TIMEOUT_UNSET:30s}");
+        assertThat(property("demo.name").rawValue()).isNull();
+    }
+
+    @Test
     void nestedPropertyDiffersFromCodeDefault()
     {
         PropertyReport flag = property("demo.nested.flag");
@@ -140,6 +160,75 @@ class ConfigUsageReporterIntegrationTests
         assertThat(startupInfo.codeDefault().source()).isEqualTo("spring-configuration-metadata.json");
         assertThat(startupInfo.status()).isEqualTo(DefaultStatus.DIFFERS_FROM_CODE_DEFAULT);
         assertThat(property("spring.application.name").used()).isTrue();
+    }
+
+    @Test
+    void credentialsInEveryUriAreMasked()
+    {
+        assertThat(property("demo.urls").value())
+                .isEqualTo("https://alice:******@one.example,https://bob:******@two.example");
+    }
+
+    @Test
+    void textSettingsAreComparedExactly()
+    {
+        PropertyReport path = property("app.path");
+        assertThat(path.codeDefault().value()).isEqualTo("/data/prod");
+        assertThat(path.status()).isEqualTo(DefaultStatus.DIFFERS_FROM_CODE_DEFAULT);
+    }
+
+    @Test
+    void typedSettingsAcceptEquivalentNotation()
+    {
+        PropertyReport enabled = property("app.enabled");
+        assertThat(enabled.codeDefault().value()).isEqualTo("true");
+        assertThat(enabled.status()).isEqualTo(DefaultStatus.SAME_AS_DEFAULT);
+    }
+
+    @Test
+    void higherPrecedenceNonEnumerableSourceWins()
+    {
+        PropertyReport region = property("app.region");
+        assertThat(region.value()).isEqualTo("custom-region");
+        assertThat(region.source()).isEqualTo("custom-non-enumerable");
+        assertThat(region.shadowed()).singleElement()
+                .satisfies((s) -> assertThat(s.value()).isEqualTo("classpath-region"));
+        assertThat(region.status()).isEqualTo(DefaultStatus.OVERRIDES_CLASSPATH_DEFAULT);
+    }
+
+    @Test
+    void valueOnMethodParameterIsScanned()
+    {
+        PropertyReport mode = property("app.mode");
+        assertThat(mode.used()).isTrue();
+        assertThat(mode.codeDefault().source()).contains("ValueBean.configure(");
+        assertThat(mode.status()).isEqualTo(DefaultStatus.SAME_AS_DEFAULT);
+    }
+
+    @Test
+    void sameClassBoundUnderTwoPrefixes()
+    {
+        assertThat(property("client-a.timeout").status()).isEqualTo(DefaultStatus.SAME_AS_DEFAULT);
+        PropertyReport clientB = property("client-b.timeout");
+        assertThat(clientB.codeDefault().value()).isEqualTo("PT5S");
+        assertThat(clientB.status()).isEqualTo(DefaultStatus.DIFFERS_FROM_CODE_DEFAULT);
+    }
+
+    @Test
+    void defaultsOfLazyBeansAreDiscoveredAfterStartup()
+    {
+        assertThat(property("app.lazy").codeDefault()).isNull();
+        assertThat(this.context.getBean(LazyBean.class).getValue()).isEqualTo("lazy-default");
+        PropertyReport lazy = this.context.getBean(ConfigUsageReporter.class)
+                .generate()
+                .properties()
+                .stream()
+                .filter((p) -> p.name().equals("app.lazy"))
+                .findFirst()
+                .orElseThrow();
+        assertThat(lazy.usage()).isEqualTo(Usage.ACCESSED_AFTER_STARTUP);
+        assertThat(lazy.codeDefault().source()).contains("LazyBean");
+        assertThat(lazy.status()).isEqualTo(DefaultStatus.SAME_AS_DEFAULT);
     }
 
     @Test
