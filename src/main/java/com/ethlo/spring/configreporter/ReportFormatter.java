@@ -1,7 +1,12 @@
 package com.ethlo.spring.configreporter;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Predicate;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 import org.jspecify.annotations.Nullable;
 
@@ -23,31 +28,225 @@ final class ReportFormatter
 
     String summary(ConfigUsageReport report)
     {
-        Summary s = report.summary();
-        return String.format(
-                "Configuration usage: %d properties, %d used, %d unused, %d differ from default, %d set to their default value, %d without known default, %d deprecated",
-                s.total(), s.used(), s.unused(), s.differsFromDefault(), s.sameAsDefault(), s.noKnownDefault(),
-                s.deprecated());
+        Map<String, Long> counts = report.properties()
+                .stream()
+                .collect(Collectors.groupingBy(ReportFormatter::label, Collectors.counting()));
+        StringBuilder out = new StringBuilder("Config report: ");
+        String separator = "";
+        for (Group group : GROUPS)
+        {
+            long count = counts.getOrDefault(group.label(), 0L);
+            if (count > 0 && !"used".equals(group.label()))
+            {
+                out.append(separator).append(count).append(' ').append(group.summary());
+                separator = ", ";
+            }
+        }
+        if (separator.isEmpty())
+        {
+            out.append("nothing to report");
+        }
+        return out.append(" (").append(report.properties().size()).append(" checked)").toString();
     }
 
+    /**
+     * Summary plus the properties that need attention, grouped by status: unused, deprecated, different from the
+     * default, and set to the default value.
+     */
     String changes(ConfigUsageReport report)
     {
+        return grouped(report, false);
+    }
+
+    /**
+     * Summary plus every property, grouped by status.
+     */
+    String all(ConfigUsageReport report)
+    {
+        return grouped(report, true);
+    }
+
+    private String grouped(ConfigUsageReport report, boolean includeUsed)
+    {
+        String[] header = { "Status", "Property", "Value", "Default", "Source" };
+        List<List<String[]>> sections = new ArrayList<>();
+        for (Group group : GROUPS)
+        {
+            if ("used".equals(group.label()) && !includeUsed)
+            {
+                continue;
+            }
+            List<String[]> rows = report.properties()
+                    .stream()
+                    .filter((p) -> group.label().equals(label(p)))
+                    .map((p) -> new String[] { group.label(), p.name(), truncate(p.value()), defaultCell(p),
+                            shortSource(p.origin(), p.source()) })
+                    .toList();
+            if (!rows.isEmpty())
+            {
+                sections.add(rows);
+            }
+        }
         StringBuilder out = new StringBuilder(summary(report));
-        section(out, report, "UNUSED - loaded but never read (typo, obsolete, or only read later at runtime)",
-                (p) -> !p.used(), false);
-        section(out, report, "DIFFERS FROM DEFAULT",
-                (p) -> p.used() && (p.status() == DefaultStatus.OVERRIDES_CLASSPATH_DEFAULT
-                        || p.status() == DefaultStatus.DIFFERS_FROM_CODE_DEFAULT),
-                true);
-        section(out, report, "SAME AS DEFAULT - setting is redundant",
-                (p) -> p.used() && p.status() == DefaultStatus.SAME_AS_DEFAULT, true);
-        section(out, report, "DEPRECATED", (p) -> p.deprecation() != null, false);
-        out.append(System.lineSeparator())
-                .append("  (Usage is measured at startup. Properties read later show up in the 'configusage' actuator endpoint.)");
+        if (sections.isEmpty())
+        {
+            return out.toString();
+        }
+        int[] widths = new int[header.length];
+        for (int i = 0; i < header.length; i++)
+        {
+            widths[i] = header[i].length();
+        }
+        for (List<String[]> rows : sections)
+        {
+            for (String[] row : rows)
+            {
+                for (int i = 0; i < row.length; i++)
+                {
+                    widths[i] = Math.max(widths[i], row[i].length());
+                }
+            }
+        }
+        String rule = rule(widths);
+        String nl = System.lineSeparator();
+        out.append(nl).append(rule).append(nl).append(row(header, widths)).append(nl).append(rule);
+        for (List<String[]> rows : sections)
+        {
+            for (String[] row : rows)
+            {
+                out.append(nl).append(row(row, widths));
+            }
+            out.append(nl).append(rule);
+        }
         return out.toString();
     }
 
-    String full(ConfigUsageReport report)
+    private static String rule(int[] widths)
+    {
+        StringBuilder line = new StringBuilder("+");
+        for (int width : widths)
+        {
+            line.append("-".repeat(width + 2)).append('+');
+        }
+        return line.toString();
+    }
+
+    private static String row(String[] cells, int[] widths)
+    {
+        StringBuilder line = new StringBuilder("|");
+        for (int i = 0; i < cells.length; i++)
+        {
+            line.append(' ').append(cells[i]).append(" ".repeat(widths[i] - cells[i].length())).append(" |");
+        }
+        return line.toString();
+    }
+
+    private String defaultCell(PropertyReport p)
+    {
+        if (p.deprecation() != null && p.deprecation().replacement() != null)
+        {
+            return "use " + p.deprecation().replacement();
+        }
+        if (p.status() == DefaultStatus.OVERRIDES_CLASSPATH_DEFAULT && p.classpathDefault() != null)
+        {
+            return truncate(p.classpathDefault().value());
+        }
+        if (p.codeDefault() != null)
+        {
+            return truncate(p.codeDefault().value());
+        }
+        if (p.classpathDefault() != null && !p.classpathDefault().source().equals(p.origin()))
+        {
+            return truncate(p.classpathDefault().value());
+        }
+        return "";
+    }
+
+    private record Group(String label, String summary)
+    {
+    }
+
+    private static final List<Group> GROUPS = List.of(new Group("unused", "unused"),
+            new Group("deprecated", "deprecated"),
+            new Group("differs", "differ from default"),
+            new Group("redundant", "redundant"),
+            new Group("used", "used"));
+
+    static String label(PropertyReport p)
+    {
+        if (!p.used())
+        {
+            return "unused";
+        }
+        if (p.deprecation() != null)
+        {
+            return "deprecated";
+        }
+        return switch (p.status())
+        {
+            case OVERRIDES_CLASSPATH_DEFAULT, DIFFERS_FROM_CODE_DEFAULT -> "differs";
+            case SAME_AS_DEFAULT -> "redundant";
+            default -> "used";
+        };
+    }
+
+    private static final Pattern RESOURCE_ORIGIN = Pattern
+            .compile("^(?:class path resource|file|URL) \\[(.+?)\\](?: - (\\d+):\\d+)?$");
+
+    private static final Pattern NAMED_ORIGIN = Pattern
+            .compile("^(?:System Environment Property )?\"([^\"]+)\"(?: from property source \"([^\"]+)\")?$");
+
+    /**
+     * Shorten an origin such as {@code class path resource [application.properties] - 4:11} to
+     * {@code application.properties:4}, and an environment variable origin to {@code env DEMO_COUNT}.
+     */
+    static String shortSource(@Nullable String origin, @Nullable String source)
+    {
+        if (origin != null)
+        {
+            Matcher resource = RESOURCE_ORIGIN.matcher(origin);
+            if (resource.matches())
+            {
+                String file = resource.group(1);
+                int slash = file.lastIndexOf('/');
+                file = (slash >= 0 && !origin.startsWith("class path")) ? file.substring(slash + 1) : file;
+                return (resource.group(2) != null) ? file + ":" + resource.group(2) : file;
+            }
+            Matcher named = NAMED_ORIGIN.matcher(origin);
+            if (named.matches())
+            {
+                String sourceName = (named.group(2) != null) ? named.group(2) : source;
+                return describeSource(sourceName, named.group(1));
+            }
+        }
+        return (source != null) ? describeSource(source, null) : "unknown";
+    }
+
+    private static String describeSource(@Nullable String sourceName, @Nullable String key)
+    {
+        if (sourceName == null)
+        {
+            return (key != null) ? key : "unknown";
+        }
+        if (sourceName.endsWith("systemEnvironment"))
+        {
+            return (key != null) ? "env " + key : "env";
+        }
+        if (sourceName.equals("systemProperties"))
+        {
+            return (key != null) ? "-D" + key : "system property";
+        }
+        if (sourceName.equals("commandLineArgs"))
+        {
+            return (key != null) ? "--" + key : "command line";
+        }
+        return sourceName;
+    }
+
+    /**
+     * Multi-line description of each property that needs attention, with all defaults and overridden values.
+     */
+    String details(ConfigUsageReport report)
     {
         StringBuilder out = new StringBuilder(summary(report));
         out.append(System.lineSeparator()).append("Property sources, highest precedence first:");

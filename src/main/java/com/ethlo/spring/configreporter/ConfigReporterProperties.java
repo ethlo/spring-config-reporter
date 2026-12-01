@@ -212,7 +212,7 @@ public class ConfigReporterProperties
         /**
          * Maximum length of a value in the log before it is truncated.
          */
-        private int maxValueLength = 80;
+        private int maxValueLength = 40;
 
         /**
          * What to log once the application has started.
@@ -271,13 +271,13 @@ public class ConfigReporterProperties
         SUMMARY,
 
         /**
-         * Log the summary plus unused properties, properties that differ from a default,
-         * properties set to their default value, and deprecated properties.
+         * Log the summary plus a table with one line per property that needs attention: unused, deprecated,
+         * different from the default, or set to its default value.
          */
         CHANGES,
 
         /**
-         * Log every property.
+         * Log the summary plus a table with one line per property.
          */
         FULL
     }

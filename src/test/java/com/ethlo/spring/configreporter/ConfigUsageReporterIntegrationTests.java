@@ -101,7 +101,7 @@ class ConfigUsageReporterIntegrationTests
         PropertyReport timeout = property("demo.timeout");
         assertThat(timeout.used()).isTrue();
         assertThat(timeout.status()).isEqualTo(DefaultStatus.SAME_AS_DEFAULT);
-        assertThat(timeout.codeDefault().value()).isEqualTo("PT30S");
+        assertThat(timeout.codeDefault().value()).isEqualTo("30s");
     }
 
     @Test
@@ -210,7 +210,7 @@ class ConfigUsageReporterIntegrationTests
     {
         assertThat(property("client-a.timeout").status()).isEqualTo(DefaultStatus.SAME_AS_DEFAULT);
         PropertyReport clientB = property("client-b.timeout");
-        assertThat(clientB.codeDefault().value()).isEqualTo("PT5S");
+        assertThat(clientB.codeDefault().value()).isEqualTo("5s");
         assertThat(clientB.status()).isEqualTo(DefaultStatus.DIFFERS_FROM_CODE_DEFAULT);
     }
 
@@ -263,11 +263,13 @@ class ConfigUsageReporterIntegrationTests
     @Test
     void startupLogContainsReport(CapturedOutput output)
     {
-        assertThat(output).contains("Configuration usage:")
-                .contains("UNUSED")
-                .contains("demo.typo-property = oops")
-                .contains("DIFFERS FROM DEFAULT")
-                .contains("SAME AS DEFAULT");
+        assertThat(output).contains("Config report: 6 unused, 7 differ from default, 7 redundant (23 checked)")
+                .containsPattern("\\| Status +\\| Property +\\| Value +\\| Default +\\| Source +\\|")
+                .containsPattern("\\| unused +\\| demo\\.typo-property +\\| oops +\\| +\\| application\\.properties:8 +\\|")
+                .containsPattern("\\| differs +\\| demo\\.count +\\| 5 +\\| 1 +\\| env DEMO_COUNT +\\|")
+                .containsPattern("\\| differs +\\| demo\\.name +\\| cli-name +\\| classpath-name +\\| --demo\\.name +\\|")
+                .containsPattern("\\| redundant +\\| demo\\.timeout +\\| 30s +\\| 30s +\\| application\\.properties:5 +\\|")
+                .doesNotContain("| used ");
     }
 
     private PropertyReport property(String name)
