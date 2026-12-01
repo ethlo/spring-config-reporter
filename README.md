@@ -26,25 +26,30 @@ No code or annotations needed: add the dependency and it activates through Sprin
 When the application is ready, a summary line and a table are logged at `INFO` (logger `com.ethlo.spring.configreporter.ConfigUsageReporter`). The default mode, `CHANGES`, lists the properties that need attention, grouped by status:
 
 ```
-Config report: 6 unused, 7 differ from default, 7 redundant (23 checked)
-+-----------+--------------------+----------+----------------+--------------------------+
-| Status    | Property           | Value    | Default        | Source                   |
-+-----------+--------------------+----------+----------------+--------------------------+
-| unused    | demo.typo-property | oops     |                | application.properties:8 |
-+-----------+--------------------+----------+----------------+--------------------------+
-| differs   | demo.count         | 5        | 1              | env DEMO_COUNT           |
-| differs   | demo.name          | cli-name | classpath-name | --demo.name              |
-+-----------+--------------------+----------+----------------+--------------------------+
-| redundant | demo.timeout       | 30s      | 30s            | application.properties:5 |
-+-----------+--------------------+----------+----------------+--------------------------+
+Config report: 1 unbound, 1 unused, 2 differ from default, 1 redundant (23 checked)
++-----------+--------------------+----------+----------------+---------------------------+
+| Status    | Property           | Value    | Default        | Source                    |
++-----------+--------------------+----------+----------------+---------------------------+
+| unbound   | demo.typo-property | oops     |                | application.properties:8  |
++-----------+--------------------+----------+----------------+---------------------------+
+| unused    | orphan.setting     | x        |                | application.properties:31 |
++-----------+--------------------+----------+----------------+---------------------------+
+| differs   | demo.count         | 5        | 1              | env DEMO_COUNT            |
+| differs   | demo.name          | cli-name | classpath-name | --demo.name               |
++-----------+--------------------+----------+----------------+---------------------------+
+| redundant | demo.timeout       | 30s      | 30s            | application.properties:5  |
++-----------+--------------------+----------+----------------+---------------------------+
 ```
 
 | Status | Meaning |
 |---|---|
-| `unused` | Loaded but not read during startup: a typo, an obsolete setting, or one that is only read later. |
+| `unbound` | Under the prefix of a `@ConfigurationProperties` bean that has no matching property, and not read in any other way. Binding ignores it, so it is a typo or a property removed from the code. The safest to delete. |
+| `unused` | Loaded but not read during startup: an obsolete setting, one for a library that is not on the classpath, one for a bean or feature that is switched off in this deployment, or one that is only read later. Check the last two before deleting. |
 | `deprecated` | Used, and marked deprecated in the configuration metadata. The Default column names the replacement. |
 | `differs` | Differs from the default: the classpath value if the setting overrides one, otherwise the code default. |
 | `redundant` | Set to its default value, so the setting can be removed. |
+
+Names are matched the way Spring Boot binds them, so `common.smtphost` in a file counts as used when it binds to a `smtpHost` field. A default that contains placeholders is shown as written, such as `${db.name}`, and compared after resolving. Long values that only differ near the end are cut around the first difference.
 
 With `DEBUG` logging for `com.ethlo.spring.configreporter`, a detailed report is logged as well, with every property, all defaults, and the values each setting overrides.
 
@@ -96,8 +101,9 @@ The endpoint can expose configuration values, so secure it like the `env` endpoi
 
 * Usage in the startup log covers startup only. Properties read lazily (for example on the first request) show as unused there, and as `ACCESSED_AFTER_STARTUP` in the endpoint.
 * Properties read during config data loading (`spring.config.*`, `spring.profiles.*`) are read before tracking can start, so they are assumed used.
-* Lookups with names that are not in canonical form, such as `@Value("${MY_ENV_VAR}")`, bypass the tracked source and are not counted.
-* Code that reads a `PropertySource` directly instead of through the `Environment` is not seen.
+* Lookups with names that are not in canonical form, such as `@Value("${MY_ENV_VAR}")`, bypass the tracked source. When such a `@Value` belongs to a bean that was created, the property still counts as used (`REFERENCED`); other such lookups are not seen.
+* Code that reads a `PropertySource` directly instead of through the `Environment`, or reads environment variables and system properties with `System.getenv`/`System.getProperty`, is not seen. Third-party libraries that read their own `-D` settings are the most common case.
+* A plain number given for a `Duration` default in metadata has no unit. Defaults from `@DefaultValue` and fields honour `@DurationUnit`, `@DataSizeUnit` and `@PeriodUnit`.
 * Defaults of map-typed properties are not compared per key, and indexed list entries (`my.list[0]`) are not compared with a list default.
 * Relies on the classpath (not the module path), as Spring Boot applications normally run.
 

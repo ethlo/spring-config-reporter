@@ -40,6 +40,12 @@ public class ConfigUsageReporter
             "credential", "vcap_services", "sun.java.command");
 
     // user:password@ in any URI, anywhere in the value (also in comma-separated lists)
+    // Marker that Spring Boot's test support adds to inlined test properties; not configuration
+    private static final ConfigurationPropertyName TEST_BOOTSTRAPPER_MARKER = ConfigurationPropertyName
+            .of("org.springframework.boot.test.context.springboottestcontextbootstrapper");
+
+    private static final String SERVER_PORTS_SOURCE = "server.ports";
+
     private static final Pattern URI_USERINFO = Pattern
             .compile("([a-zA-Z][a-zA-Z0-9+.-]*://[^\\s:/@,;]*:)([^\\s@/,;]+)(@)");
 
@@ -76,47 +82,54 @@ public class ConfigUsageReporter
     private ConfigUsageReport doGenerate()
     {
         CodeDefaults defaults = getCodeDefaults();
-        Map<String, ConfigUsageTracker.Access> accesses = this.tracker.getAccesses();
-        Map<String, List<Entry>> loaded = collectProperties(accesses);
+        Map<ConfigurationPropertyName, ConfigUsageTracker.Access> accesses = this.tracker.getAccesses();
+        Map<ConfigurationPropertyName, Property> loaded = collectProperties(accesses);
         List<PropertyReport> reports = new ArrayList<>();
-        for (Map.Entry<String, List<Entry>> property : loaded.entrySet())
+        for (Property property : loaded.values())
         {
-            String name = property.getKey();
-            if (isExcluded(name))
+            if (isExcluded(property.displayName()) || TEST_BOOTSTRAPPER_MARKER.equals(property.name()))
             {
                 continue;
             }
-            ConfigUsageTracker.Access access = accesses.get(name);
-            Entry effective = property.getValue().get(0);
-            Usage usage = usage(name, access);
-            if (usage == Usage.NONE && effective.systemSource() && !this.properties.isIncludeSystemSources())
+            ConfigUsageTracker.Access access = accesses.get(property.name());
+            Entry effective = property.entries().get(0);
+            Usage usage = usage(property, access);
+            if (!isUsed(usage) && effective.systemSource() && !this.properties.isIncludeSystemSources())
             {
                 continue;
             }
-            reports.add(buildReport(name, property.getValue(), access, usage, defaults));
+            if (SERVER_PORTS_SOURCE.equals(effective.source()))
+            {
+                // Ports the server started on, published by Spring Boot; runtime information, not configuration
+                continue;
+            }
+            reports.add(buildReport(property, access, usage, defaults));
         }
         reports.sort((a, b) -> a.name().compareTo(b.name()));
         return new ConfigUsageReport(Instant.now(), this.tracker.getStartupCompleted(), summarize(reports),
                 propertySourceNames(), Collections.unmodifiableList(reports));
     }
 
-    private PropertyReport buildReport(String name, List<Entry> entries, ConfigUsageTracker.@Nullable Access access,
-            Usage usage, CodeDefaults defaults)
+    private PropertyReport buildReport(Property property, ConfigUsageTracker.@Nullable Access access, Usage usage,
+            CodeDefaults defaults)
     {
+        String name = property.displayName();
+        List<Entry> entries = property.entries();
         Entry effective = entries.get(0);
         Entry classpath = entries.stream().filter(Entry::classpath).findFirst().orElse(null);
-        CodeDefaults.CodeDefault code = defaults.get(name);
+        CodeDefaults.CodeDefault code = defaults.get(property.name());
         boolean effectiveIsClasspath = classpath == effective;
         DefaultValue classpathDefault = null;
         if (classpath != null)
         {
             classpathDefault = new DefaultValue(mask(name, classpath.resolved()),
+                    (classpath.value() != classpath.resolved()) ? mask(name, classpath.value()) : null,
                     (classpath.origin() != null) ? classpath.origin() : classpath.source(),
                     ValueComparator.isEquivalent(effective.resolved(), classpath.resolved(),
                             (code != null) ? code.type() : null));
         }
         DefaultValue codeDefault = (code != null)
-                ? new DefaultValue(mask(name, code.value()), code.source(),
+                ? new DefaultValue(mask(name, code.value()), null, code.source(),
                         ValueComparator.isEquivalent(effective.resolved(), code.value(), code.type()))
                 : null;
         DefaultStatus status = status(effectiveIsClasspath, classpathDefault, codeDefault);
@@ -124,12 +137,45 @@ public class ConfigUsageReporter
                 .skip(1)
                 .map((e) -> new SourceValue(e.source(), e.origin(), mask(name, e.value())))
                 .toList();
-        Set<String> references = this.tracker.getValueReferences().getOrDefault(name, Collections.emptySet());
+        Set<String> references = this.tracker.getValueReferences()
+                .getOrDefault(property.name(), Collections.emptySet());
         String rawValue = (effective.value() != effective.resolved()) ? mask(name, effective.value()) : null;
-        return new PropertyReport(name, mask(name, effective.resolved()), rawValue, usage != Usage.NONE, usage,
+        String note = null;
+        if (usage == Usage.UNBOUND)
+        {
+            ConfigUsageBeanPostProcessor.PropertiesClass owner = findOwner(property.name());
+            note = (owner != null) ? "No matching property in @ConfigurationProperties(\"" + owner.prefix() + "\") "
+                    + owner.type().getName() : null;
+        }
+        return new PropertyReport(name, mask(name, effective.resolved()), rawValue, isUsed(usage), usage,
                 (access != null) ? access.count.get() : 0, effective.source(), effective.origin(), shadowed,
-                classpathDefault, codeDefault, status, List.copyOf(references), defaults.getDeprecation(name),
-                defaults.getDescription(name));
+                classpathDefault, codeDefault, status, List.copyOf(references),
+                defaults.getDeprecation(property.name()), defaults.getDescription(property.name()), note);
+    }
+
+    private static boolean isUsed(Usage usage)
+    {
+        return usage != Usage.NONE && usage != Usage.UNBOUND;
+    }
+
+    /**
+     * The bound {@code @ConfigurationProperties} bean with the longest prefix that contains the name.
+     */
+    private ConfigUsageBeanPostProcessor.@Nullable PropertiesClass findOwner(ConfigurationPropertyName name)
+    {
+        ConfigUsageBeanPostProcessor.PropertiesClass owner = null;
+        int ownerLength = -1;
+        for (ConfigUsageBeanPostProcessor.PropertiesClass candidate : this.beanPostProcessor.getPropertiesClasses())
+        {
+            ConfigurationPropertyName prefix = ConfigurationPropertyName.ofIfValid(candidate.prefix());
+            if (prefix != null && !prefix.isEmpty() && prefix.isAncestorOf(name)
+                    && prefix.getNumberOfElements() > ownerLength)
+            {
+                owner = candidate;
+                ownerLength = prefix.getNumberOfElements();
+            }
+        }
+        return owner;
     }
 
     private static DefaultStatus status(boolean effectiveIsClasspath, @Nullable DefaultValue classpathDefault,
@@ -150,20 +196,24 @@ public class ConfigUsageReporter
         return DefaultStatus.NO_KNOWN_DEFAULT;
     }
 
-    private Usage usage(String name, ConfigUsageTracker.@Nullable Access access)
+    private Usage usage(Property property, ConfigUsageTracker.@Nullable Access access)
     {
         if (access != null)
         {
             return access.firstAccessAfterStartup ? Usage.ACCESSED_AFTER_STARTUP : Usage.ACCESSED;
         }
+        if (this.tracker.getValueReferences().containsKey(property.name()))
+        {
+            return Usage.REFERENCED;
+        }
         for (String prefix : this.properties.getAssumeUsedPrefixes())
         {
-            if (name.startsWith(prefix))
+            if (property.displayName().startsWith(prefix))
             {
                 return Usage.ASSUMED;
             }
         }
-        return Usage.NONE;
+        return (findOwner(property.name()) != null) ? Usage.UNBOUND : Usage.NONE;
     }
 
     private boolean isExcluded(String name)
@@ -175,10 +225,13 @@ public class ConfigUsageReporter
         return this.properties.getExcludePrefixes().stream().anyMatch(name::startsWith);
     }
 
-    private Map<String, List<Entry>> collectProperties(Map<String, ConfigUsageTracker.Access> accesses)
+    private Map<ConfigurationPropertyName, Property> collectProperties(
+            Map<ConfigurationPropertyName, ConfigUsageTracker.Access> accesses)
     {
         List<SourceInfo> sources = new ArrayList<>();
-        Map<String, ConfigurationPropertyName> names = new LinkedHashMap<>();
+        // ConfigurationPropertyName equality ignores case and dashes, so different spellings of a name (smtp-host in
+        // a file, SMTPHOST in the environment) become one property, shown with the first spelling found
+        Map<ConfigurationPropertyName, String> names = new LinkedHashMap<>();
         for (ConfigurationPropertySource source : ConfigurationPropertySources
                 .from(this.environment.getPropertySources()))
         {
@@ -193,7 +246,7 @@ public class ConfigUsageReporter
             {
                 try
                 {
-                    iterable.stream().forEach((name) -> names.putIfAbsent(name.toString(), name));
+                    iterable.stream().forEach((name) -> names.putIfAbsent(name, name.toString()));
                 }
                 catch (RuntimeException ex)
                 {
@@ -201,21 +254,14 @@ public class ConfigUsageReporter
                 }
             }
         }
-        for (String accessed : accesses.keySet())
+        for (ConfigurationPropertyName accessed : accesses.keySet())
         {
-            if (!names.containsKey(accessed))
-            {
-                ConfigurationPropertyName name = ConfigurationPropertyName.ofIfValid(accessed);
-                if (name != null)
-                {
-                    names.put(accessed, name);
-                }
-            }
+            names.putIfAbsent(accessed, accessed.toString());
         }
         // Resolve every name against all sources in precedence order, including sources that cannot be
         // enumerated, so the first entry is always the effective value
-        Map<String, List<Entry>> result = new LinkedHashMap<>();
-        for (Map.Entry<String, ConfigurationPropertyName> name : names.entrySet())
+        Map<ConfigurationPropertyName, Property> result = new LinkedHashMap<>();
+        for (Map.Entry<ConfigurationPropertyName, String> name : names.entrySet())
         {
             List<Entry> entries = new ArrayList<>();
             for (SourceInfo source : sources)
@@ -223,7 +269,7 @@ public class ConfigUsageReporter
                 ConfigurationProperty property;
                 try
                 {
-                    property = source.source().getConfigurationProperty(name.getValue());
+                    property = source.source().getConfigurationProperty(name.getKey());
                 }
                 catch (RuntimeException ex)
                 {
@@ -247,7 +293,7 @@ public class ConfigUsageReporter
                 entries.add(new Entry(String.valueOf(access.sourceName), access.origin, access.lastValue,
                         resolve(access.lastValue), false, isSystemSource(access.sourceName)));
             }
-            result.put(name.getKey(), entries);
+            result.put(name.getKey(), new Property(name.getKey(), name.getValue(), entries));
         }
         return result;
     }
@@ -292,7 +338,7 @@ public class ConfigUsageReporter
         return sourceName != null && (sourceName.equals(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME)
                 || sourceName.equals(StandardEnvironment.SYSTEM_PROPERTIES_PROPERTY_SOURCE_NAME)
                 || sourceName.endsWith("-" + StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME)
-                || sourceName.equals("applicationInfo") || sourceName.equals("server.ports"));
+                || sourceName.equals("applicationInfo") || sourceName.equals(SERVER_PORTS_SOURCE));
     }
 
     private CodeDefaults getCodeDefaults()
@@ -362,6 +408,10 @@ public class ConfigUsageReporter
             }
         }
         return new Summary(reports.size(), used, reports.size() - used, differs, same, none, deprecated);
+    }
+
+    private record Property(ConfigurationPropertyName name, String displayName, List<Entry> entries)
+    {
     }
 
     private record SourceInfo(ConfigurationPropertySource source, String name, boolean classpath, boolean system)

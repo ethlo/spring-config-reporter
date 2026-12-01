@@ -29,16 +29,19 @@ class TrackingBindHandlerAdvisor implements ConfigurationPropertiesBindHandlerAd
     {
         return new AbstractBindHandler(bindHandler)
         {
+            // onFinish rather than onSuccess: onSuccess is skipped when the value converts to null, which is the
+            // case for an empty value bound to a non-text type, such as server.address=
             @Override
-            public @Nullable Object onSuccess(ConfigurationPropertyName name, Bindable<?> target, BindContext context,
-                    Object result)
+            public void onFinish(ConfigurationPropertyName name, Bindable<?> target, BindContext context,
+                    @Nullable Object result) throws Exception
             {
                 ConfigurationProperty property = context.getConfigurationProperty();
-                if (property != null)
+                // The context keeps the last property found, so check it belongs to this name
+                if (property != null && property.getName().equals(name))
                 {
                     TrackingBindHandlerAdvisor.this.tracker.accept(property);
                 }
-                return super.onSuccess(name, target, context, result);
+                super.onFinish(name, target, context, result);
             }
 
         };

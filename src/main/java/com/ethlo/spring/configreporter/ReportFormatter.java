@@ -79,8 +79,11 @@ final class ReportFormatter
             List<String[]> rows = report.properties()
                     .stream()
                     .filter((p) -> group.label().equals(label(p)))
-                    .map((p) -> new String[] { group.label(), p.name(), truncate(p.value()), defaultCell(p),
-                            shortSource(p.origin(), p.source()) })
+                    .map((p) -> {
+                        String[] cells = valueAndDefault(p);
+                        return new String[] { group.label(), p.name(), cells[0], cells[1],
+                                truncateStart(shortSource(p.origin(), p.source()), MAX_SOURCE_LENGTH) };
+                    })
                     .toList();
             if (!rows.isEmpty())
             {
@@ -141,7 +144,34 @@ final class ReportFormatter
         return line.toString();
     }
 
-    private String defaultCell(PropertyReport p)
+    /**
+     * The value and default cells. When both are too long and only differ after the cut, both are cut around the
+     * first difference instead, so the cells never look identical for different values.
+     */
+    private String[] valueAndDefault(PropertyReport p)
+    {
+        String value = display(p.value());
+        String defaultValue = defaultText(p);
+        if (defaultValue == null)
+        {
+            return new String[] { truncate(value), "" };
+        }
+        if (!value.equals(defaultValue) && truncate(value).equals(truncate(defaultValue)))
+        {
+            int diff = 0;
+            while (diff < value.length() && diff < defaultValue.length()
+                    && value.charAt(diff) == defaultValue.charAt(diff))
+            {
+                diff++;
+            }
+            int start = Math.max(0, diff - 10);
+            return new String[] { "..." + truncate(value.substring(start)),
+                    "..." + truncate(defaultValue.substring(start)) };
+        }
+        return new String[] { truncate(value), truncate(defaultValue) };
+    }
+
+    private static @Nullable String defaultText(PropertyReport p)
     {
         if (p.deprecation() != null && p.deprecation().replacement() != null)
         {
@@ -149,24 +179,43 @@ final class ReportFormatter
         }
         if (p.status() == DefaultStatus.OVERRIDES_CLASSPATH_DEFAULT && p.classpathDefault() != null)
         {
-            return truncate(p.classpathDefault().value());
+            return classpathText(p.classpathDefault());
         }
         if (p.codeDefault() != null)
         {
-            return truncate(p.codeDefault().value());
+            return display(p.codeDefault().value());
         }
         if (p.classpathDefault() != null && !p.classpathDefault().source().equals(p.origin()))
         {
-            return truncate(p.classpathDefault().value());
+            return classpathText(p.classpathDefault());
         }
-        return "";
+        return null;
+    }
+
+    // A default with placeholders is shown as written, for example ${db.name}, since the resolved text can come
+    // from the same source as the value it is compared with
+    private static String classpathText(ConfigUsageReport.DefaultValue defaultValue)
+    {
+        return display((defaultValue.rawValue() != null) ? defaultValue.rawValue() : defaultValue.value());
+    }
+
+    private static String display(@Nullable String value)
+    {
+        if (value == null)
+        {
+            return "null";
+        }
+        return value.isEmpty() ? "\"\"" : value;
     }
 
     private record Group(String label, String summary)
     {
     }
 
-    private static final List<Group> GROUPS = List.of(new Group("unused", "unused"),
+    private static final int MAX_SOURCE_LENGTH = 40;
+
+    private static final List<Group> GROUPS = List.of(new Group("unbound", "unbound"),
+            new Group("unused", "unused"),
             new Group("deprecated", "deprecated"),
             new Group("differs", "differ from default"),
             new Group("redundant", "redundant"),
@@ -176,7 +225,7 @@ final class ReportFormatter
     {
         if (!p.used())
         {
-            return "unused";
+            return (p.usage() == ConfigUsageReport.Usage.UNBOUND) ? "unbound" : "unused";
         }
         if (p.deprecation() != null)
         {
@@ -286,6 +335,10 @@ final class ReportFormatter
             }
             out.append(nl).append("      from: ").append(location(p.origin(), p.source()));
             out.append(nl).append("      used: ").append(p.usage().name().toLowerCase().replace('_', ' '));
+            if (p.note() != null)
+            {
+                out.append(" (").append(p.note()).append(")");
+            }
             if (p.accessCount() > 0)
             {
                 out.append(" (").append(p.accessCount()).append(" lookups)");
@@ -298,7 +351,7 @@ final class ReportFormatter
             {
                 out.append(nl)
                         .append("      classpath default: ")
-                        .append(truncate(p.classpathDefault().value()))
+                        .append(truncate(classpathText(p.classpathDefault())))
                         .append(" (")
                         .append(p.classpathDefault().source())
                         .append(")");
@@ -348,6 +401,11 @@ final class ReportFormatter
             return origin;
         }
         return (source != null) ? source : "unknown";
+    }
+
+    private static String truncateStart(String value, int maxLength)
+    {
+        return (value.length() <= maxLength) ? value : "..." + value.substring(value.length() - maxLength + 3);
     }
 
     private String truncate(@Nullable String value)

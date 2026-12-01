@@ -5,6 +5,7 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.Parameter;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
 
 import org.jspecify.annotations.Nullable;
 
@@ -13,11 +14,12 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.context.properties.ConfigurationPropertiesBean;
 import org.springframework.boot.context.properties.bind.BindMethod;
-import org.springframework.boot.context.properties.source.ConfigurationPropertyName;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.ApplicationContextAware;
+import org.springframework.core.MethodParameter;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.AnnotatedElementUtils;
+import org.springframework.core.convert.TypeDescriptor;
 import org.springframework.util.ClassUtils;
 import org.springframework.util.ReflectionUtils;
 
@@ -99,13 +101,15 @@ class ConfigUsageBeanPostProcessor implements BeanPostProcessor, ApplicationCont
             return;
         }
         ReflectionUtils.doWithFields(type,
-                (field) -> register(field, field.getType(), type.getName() + "." + field.getName()));
+                (field) -> register(field, () -> new TypeDescriptor(field), type.getName() + "." + field.getName()));
         ReflectionUtils.doWithMethods(type, (method) -> {
             String location = type.getName() + "." + method.getName() + "()";
-            register(method, (method.getParameterCount() == 1) ? method.getParameterTypes()[0] : null, location);
+            register(method,
+                    () -> (method.getParameterCount() == 1) ? new TypeDescriptor(new MethodParameter(method, 0)) : null,
+                    location);
             for (Parameter parameter : method.getParameters())
             {
-                register(parameter, parameter.getType(),
+                register(parameter, () -> new TypeDescriptor(MethodParameter.forParameter(parameter)),
                         type.getName() + "." + method.getName() + "(" + parameter.getName() + ")");
             }
         });
@@ -113,12 +117,13 @@ class ConfigUsageBeanPostProcessor implements BeanPostProcessor, ApplicationCont
         {
             for (Parameter parameter : constructor.getParameters())
             {
-                register(parameter, parameter.getType(), type.getName() + "(" + parameter.getName() + ")");
+                register(parameter, () -> new TypeDescriptor(MethodParameter.forParameter(parameter)),
+                        type.getName() + "(" + parameter.getName() + ")");
             }
         }
     }
 
-    private void register(AnnotatedElement element, @Nullable Class<?> type, String location)
+    private void register(AnnotatedElement element, Supplier<@Nullable TypeDescriptor> type, String location)
     {
         Value value = AnnotatedElementUtils.findMergedAnnotation(element, Value.class);
         if (value == null)
@@ -129,12 +134,10 @@ class ConfigUsageBeanPostProcessor implements BeanPostProcessor, ApplicationCont
         // The injection point type only applies when the whole expression is one placeholder
         boolean singlePlaceholder = expression.startsWith("${") && expression.endsWith("}")
                 && expression.indexOf("${", 2) < 0;
-        Class<?> valueType = singlePlaceholder ? type : null;
-        PlaceholderParser.parse(expression, (key, defaultValue) -> {
-            ConfigurationPropertyName name = ConfigurationPropertyName.ofIfValid(key);
-            String canonical = (name != null) ? name.toString() : key;
-            this.tracker.registerValueReference(canonical, "@Value " + location, defaultValue, valueType);
-        });
+        TypeDescriptor valueType = singlePlaceholder ? type.get() : null;
+        PlaceholderParser.parse(expression,
+                (key, defaultValue) -> this.tracker.registerValueReference(key, "@Value " + location, defaultValue,
+                        valueType));
     }
 
     @Override
