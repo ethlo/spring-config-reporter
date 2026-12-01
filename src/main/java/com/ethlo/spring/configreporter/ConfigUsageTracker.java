@@ -33,7 +33,7 @@ public final class ConfigUsageTracker implements Consumer<ConfigurationProperty>
 
     private final Map<String, Set<String>> valueReferences = new ConcurrentHashMap<>();
 
-    private final Map<String, String> valueDefaults = new ConcurrentHashMap<>();
+    private final Map<String, ValueDefault> valueDefaults = new ConcurrentHashMap<>();
 
     private final ThreadLocal<Boolean> suppressed = ThreadLocal.withInitial(() -> Boolean.FALSE);
 
@@ -104,13 +104,13 @@ public final class ConfigUsageTracker implements Consumer<ConfigurationProperty>
         }
     }
 
-    void registerValueReference(String name, String location, @Nullable String defaultValue)
+    void registerValueReference(String name, String location, @Nullable String defaultValue, @Nullable Class<?> type)
     {
         this.valueReferences.computeIfAbsent(name, (n) -> Collections.synchronizedSet(new LinkedHashSet<>()))
                 .add(location);
         if (defaultValue != null)
         {
-            this.valueDefaults.putIfAbsent(name, defaultValue);
+            this.valueDefaults.putIfAbsent(name, new ValueDefault(defaultValue, type));
         }
     }
 
@@ -138,9 +138,19 @@ public final class ConfigUsageTracker implements Consumer<ConfigurationProperty>
         return Collections.unmodifiableMap(this.valueReferences);
     }
 
-    Map<String, String> getValueDefaults()
+    Map<String, ValueDefault> getValueDefaults()
     {
         return Collections.unmodifiableMap(this.valueDefaults);
+    }
+
+    /**
+     * A default from a {@code @Value("${key:default}")} expression.
+     *
+     * @param value the default text
+     * @param type the type of the injection point, or {@code null} if unknown
+     */
+    record ValueDefault(String value, @Nullable Class<?> type)
+    {
     }
 
     static final class Access

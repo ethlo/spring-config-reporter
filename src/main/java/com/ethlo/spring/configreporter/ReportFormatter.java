@@ -72,6 +72,10 @@ final class ReportFormatter
         for (PropertyReport p : selected)
         {
             out.append(nl).append("  ").append(p.name()).append(" = ").append(truncate(p.value()));
+            if (p.rawValue() != null)
+            {
+                out.append("  (written as ").append(truncate(p.rawValue())).append(")");
+            }
             out.append(nl).append("      from: ").append(location(p.origin(), p.source()));
             out.append(nl).append("      used: ").append(p.usage().name().toLowerCase().replace('_', ' '));
             if (p.accessCount() > 0)

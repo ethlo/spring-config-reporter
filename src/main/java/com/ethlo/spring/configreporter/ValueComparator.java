@@ -1,22 +1,21 @@
 package com.ethlo.spring.configreporter;
 
-import java.math.BigDecimal;
-import java.time.Duration;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
-import java.util.Locale;
 
 import org.jspecify.annotations.Nullable;
 
 import org.springframework.boot.convert.ApplicationConversionService;
-import org.springframework.boot.convert.DurationStyle;
 import org.springframework.core.convert.ConversionService;
-import org.springframework.util.unit.DataSize;
+import org.springframework.util.ClassUtils;
 
 /**
- * Decides whether a configured value is equivalent to a default value, tolerating
- * different notations such as {@code 30s} vs {@code PT30S} or {@code 1024} vs {@code 1KB}.
+ * Decides whether a configured value is equivalent to a default value.
+ * <p>
+ * Values are equal if their text is identical. Different notations, such as {@code 30s} and {@code PT30S} or
+ * {@code TRUE} and {@code true}, only count as equal when the target type of the property is known and both values
+ * convert to the same value of that type. Text settings are always compared exactly.
  */
 final class ValueComparator
 {
@@ -26,65 +25,41 @@ final class ValueComparator
     {
     }
 
-    static boolean isEquivalent(@Nullable Object configured, @Nullable Object defaultValue)
+    /**
+     * Compare a configured value with a default.
+     * @param configured the configured value
+     * @param defaultValue the default value
+     * @param type the target type of the property, or {@code null} if unknown
+     * @return {@code true} if the values are equivalent
+     */
+    static boolean isEquivalent(@Nullable Object configured, @Nullable Object defaultValue, @Nullable Class<?> type)
     {
         if (configured == null || defaultValue == null)
         {
             return configured == defaultValue;
         }
-        String a = normalize(CodeDefaults.format(configured));
-        String b = normalize(CodeDefaults.format(defaultValue));
+        String a = CodeDefaults.format(configured);
+        String b = CodeDefaults.format(defaultValue);
         if (a.equals(b))
         {
             return true;
         }
-        if (isTyped(defaultValue))
-        {
-            try
-            {
-                Object converted = CONVERSION.convert(configured, defaultValue.getClass());
-                if (defaultValue.equals(converted))
-                {
-                    return true;
-                }
-            }
-            catch (RuntimeException ex)
-            {
-                // Fall through to notation-based comparison
-            }
-        }
-        return sameNumber(a, b) || sameDuration(a, b) || sameDataSize(a, b) || sameList(a, b);
-    }
-
-    private static boolean isTyped(Object value)
-    {
-        return !(value instanceof String) && !(value instanceof Collection) && !value.getClass().isArray();
-    }
-
-    private static String normalize(String value)
-    {
-        return value.trim().toLowerCase(Locale.ROOT);
-    }
-
-    private static boolean sameNumber(String a, String b)
-    {
-        try
-        {
-            return new BigDecimal(a).compareTo(new BigDecimal(b)) == 0;
-        }
-        catch (NumberFormatException ex)
+        Class<?> target = targetType(defaultValue, type);
+        if (target == null || CharSequence.class.isAssignableFrom(target) || target == Object.class)
         {
             return false;
         }
-    }
-
-    private static boolean sameDuration(String a, String b)
-    {
+        if (target.isArray() || Collection.class.isAssignableFrom(target))
+        {
+            return split(a).equals(split(b));
+        }
         try
         {
-            Duration da = DurationStyle.detectAndParse(a);
-            Duration db = DurationStyle.detectAndParse(b);
-            return da.equals(db) && (looksLikeDuration(a) || looksLikeDuration(b));
+            Object convertedConfigured = CONVERSION.convert(configured, target);
+            Object convertedDefault = CONVERSION.convert(defaultValue, target);
+            return convertedConfigured != null && convertedDefault != null
+                    && (convertedConfigured.equals(convertedDefault) || compareEqual(convertedConfigured,
+                            convertedDefault));
         }
         catch (RuntimeException ex)
         {
@@ -92,31 +67,23 @@ final class ValueComparator
         }
     }
 
-    private static boolean looksLikeDuration(String value)
+    private static @Nullable Class<?> targetType(Object defaultValue, @Nullable Class<?> type)
     {
-        return !value.chars().allMatch(Character::isDigit);
+        if (type != null)
+        {
+            return ClassUtils.resolvePrimitiveIfNecessary(type);
+        }
+        if (defaultValue instanceof String || defaultValue instanceof Collection || defaultValue.getClass().isArray())
+        {
+            return null;
+        }
+        return defaultValue.getClass();
     }
 
-    private static boolean sameDataSize(String a, String b)
+    @SuppressWarnings({ "unchecked", "rawtypes" })
+    private static boolean compareEqual(Object a, Object b)
     {
-        try
-        {
-            return DataSize.parse(a.toUpperCase(Locale.ROOT)).equals(DataSize.parse(b.toUpperCase(Locale.ROOT)))
-                    && (looksLikeDuration(a) || looksLikeDuration(b));
-        }
-        catch (RuntimeException ex)
-        {
-            return false;
-        }
-    }
-
-    private static boolean sameList(String a, String b)
-    {
-        if (!a.contains(",") && !b.contains(","))
-        {
-            return false;
-        }
-        return split(a).equals(split(b));
+        return a instanceof Comparable comparable && a.getClass() == b.getClass() && comparable.compareTo(b) == 0;
     }
 
     private static List<String> split(String value)

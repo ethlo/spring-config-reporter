@@ -3,7 +3,6 @@ package com.ethlo.spring.configreporter;
 import java.lang.reflect.AnnotatedElement;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Parameter;
-import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -33,7 +32,7 @@ class ConfigUsageBeanPostProcessor implements BeanPostProcessor, ApplicationCont
 
     private final Set<Class<?>> scanned = ConcurrentHashMap.newKeySet();
 
-    private final Map<Class<?>, PropertiesClass> propertiesClasses = new ConcurrentHashMap<>();
+    private final Set<PropertiesClass> propertiesClasses = ConcurrentHashMap.newKeySet();
 
     private @Nullable ApplicationContext applicationContext;
 
@@ -75,7 +74,7 @@ class ConfigUsageBeanPostProcessor implements BeanPostProcessor, ApplicationCont
                     String prefix = propertiesBean.getAnnotation().prefix();
                     if (propertiesType != null)
                     {
-                        this.propertiesClasses.putIfAbsent(propertiesType, new PropertiesClass(propertiesType, prefix,
+                        this.propertiesClasses.add(new PropertiesClass(propertiesType, prefix,
                                 propertiesBean.asBindTarget().getBindMethod()));
                     }
                 }
@@ -88,7 +87,7 @@ class ConfigUsageBeanPostProcessor implements BeanPostProcessor, ApplicationCont
         return bean;
     }
 
-    Map<Class<?>, PropertiesClass> getPropertiesClasses()
+    Set<PropertiesClass> getPropertiesClasses()
     {
         return this.propertiesClasses;
     }
@@ -100,29 +99,41 @@ class ConfigUsageBeanPostProcessor implements BeanPostProcessor, ApplicationCont
             return;
         }
         ReflectionUtils.doWithFields(type,
-                (field) -> register(field, type.getName() + "." + field.getName()));
-        ReflectionUtils.doWithMethods(type,
-                (method) -> register(method, type.getName() + "." + method.getName() + "()"));
+                (field) -> register(field, field.getType(), type.getName() + "." + field.getName()));
+        ReflectionUtils.doWithMethods(type, (method) -> {
+            String location = type.getName() + "." + method.getName() + "()";
+            register(method, (method.getParameterCount() == 1) ? method.getParameterTypes()[0] : null, location);
+            for (Parameter parameter : method.getParameters())
+            {
+                register(parameter, parameter.getType(),
+                        type.getName() + "." + method.getName() + "(" + parameter.getName() + ")");
+            }
+        });
         for (Constructor<?> constructor : type.getDeclaredConstructors())
         {
             for (Parameter parameter : constructor.getParameters())
             {
-                register(parameter, type.getName() + "(" + parameter.getName() + ")");
+                register(parameter, parameter.getType(), type.getName() + "(" + parameter.getName() + ")");
             }
         }
     }
 
-    private void register(AnnotatedElement element, String location)
+    private void register(AnnotatedElement element, @Nullable Class<?> type, String location)
     {
         Value value = AnnotatedElementUtils.findMergedAnnotation(element, Value.class);
         if (value == null)
         {
             return;
         }
-        PlaceholderParser.parse(value.value(), (key, defaultValue) -> {
+        String expression = value.value();
+        // The injection point type only applies when the whole expression is one placeholder
+        boolean singlePlaceholder = expression.startsWith("${") && expression.endsWith("}")
+                && expression.indexOf("${", 2) < 0;
+        Class<?> valueType = singlePlaceholder ? type : null;
+        PlaceholderParser.parse(expression, (key, defaultValue) -> {
             ConfigurationPropertyName name = ConfigurationPropertyName.ofIfValid(key);
             String canonical = (name != null) ? name.toString() : key;
-            this.tracker.registerValueReference(canonical, "@Value " + location, defaultValue);
+            this.tracker.registerValueReference(canonical, "@Value " + location, defaultValue, valueType);
         });
     }
 

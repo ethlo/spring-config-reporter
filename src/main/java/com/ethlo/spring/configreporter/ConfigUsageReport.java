@@ -37,7 +37,9 @@ public record ConfigUsageReport(Instant generatedAt, @Nullable Instant startupCo
      * Usage and provenance of one property.
      *
      * @param name canonical property name
-     * @param value effective value, possibly masked
+     * @param value effective value with placeholders resolved, possibly masked
+     * @param rawValue the value as written in the property source, if it differs from {@code value} because it
+     *        contains placeholders, possibly masked
      * @param used whether the property was read
      * @param usage how usage was determined
      * @param accessCount how many successful lookups were recorded
@@ -51,10 +53,11 @@ public record ConfigUsageReport(Instant generatedAt, @Nullable Instant startupCo
      * @param deprecation deprecation details from metadata, if deprecated
      * @param description short description from metadata, if any
      */
-    public record PropertyReport(String name, @Nullable String value, boolean used, Usage usage, long accessCount,
-            @Nullable String source, @Nullable String origin, List<SourceValue> shadowed,
-            @Nullable DefaultValue classpathDefault, @Nullable DefaultValue codeDefault, DefaultStatus status,
-            List<String> referencedBy, CodeDefaults.@Nullable Deprecation deprecation, @Nullable String description)
+    public record PropertyReport(String name, @Nullable String value, @Nullable String rawValue, boolean used,
+            Usage usage, long accessCount, @Nullable String source, @Nullable String origin,
+            List<SourceValue> shadowed, @Nullable DefaultValue classpathDefault, @Nullable DefaultValue codeDefault,
+            DefaultStatus status, List<String> referencedBy, CodeDefaults.@Nullable Deprecation deprecation,
+            @Nullable String description)
     {
     }
 

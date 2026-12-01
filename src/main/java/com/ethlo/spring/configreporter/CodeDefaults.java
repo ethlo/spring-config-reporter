@@ -50,19 +50,22 @@ final class CodeDefaults
 
     private final Map<String, String> descriptions = new LinkedHashMap<>();
 
-    private CodeDefaults()
+    private final ClassLoader classLoader;
+
+    private CodeDefaults(ClassLoader classLoader)
     {
+        this.classLoader = classLoader;
     }
 
     static CodeDefaults load(ClassLoader classLoader, Collection<ConfigUsageBeanPostProcessor.PropertiesClass> classes,
-            Map<String, String> valueDefaults, Map<String, Set<String>> valueReferences)
+            Map<String, ConfigUsageTracker.ValueDefault> valueDefaults, Map<String, Set<String>> valueReferences)
     {
-        CodeDefaults result = new CodeDefaults();
-        result.loadMetadata(classLoader);
+        CodeDefaults result = new CodeDefaults(classLoader);
+        result.loadMetadata();
         valueDefaults.forEach((name, value) -> {
             Set<String> locations = valueReferences.getOrDefault(name, Collections.emptySet());
             String location = locations.isEmpty() ? "@Value" : locations.iterator().next();
-            result.defaults.put(name, new CodeDefault(value, location));
+            result.defaults.put(name, new CodeDefault(value.value(), location, value.type()));
         });
         for (ConfigUsageBeanPostProcessor.PropertiesClass propertiesClass : classes)
         {
@@ -96,9 +99,9 @@ final class CodeDefaults
         return this.descriptions.get(name);
     }
 
-    private void loadMetadata(ClassLoader classLoader)
+    private void loadMetadata()
     {
-        PathMatchingResourcePatternResolver resolver = new PathMatchingResourcePatternResolver(classLoader);
+        PathMatchingResourcePatternResolver resolver = new PathMatchingResourcePatternResolver(this.classLoader);
         for (String pattern : new String[]{"classpath*:META-INF/spring-configuration-metadata.json",
                 "classpath*:META-INF/additional-spring-configuration-metadata.json"})
         {
@@ -142,7 +145,8 @@ final class CodeDefaults
         Object defaultValue = property.getDefaultValue();
         if (defaultValue != null)
         {
-            this.defaults.putIfAbsent(id, new CodeDefault(defaultValue, "spring-configuration-metadata.json"));
+            this.defaults.putIfAbsent(id, new CodeDefault(defaultValue, "spring-configuration-metadata.json",
+                    resolveType(property.getType())));
         }
         if (property.getDescription() != null)
         {
@@ -209,7 +213,7 @@ final class CodeDefaults
             {
                 if (!isEmptyContainer(value))
                 {
-                    this.defaults.put(name, new CodeDefault(value, location));
+                    this.defaults.put(name, new CodeDefault(value, location, descriptor.getPropertyType()));
                 }
             }
             else if (!(value instanceof Map) && isApplicationType(value.getClass()))
@@ -238,12 +242,31 @@ final class CodeDefaults
             DefaultValue defaultValue = parameter.getAnnotation(DefaultValue.class);
             if (defaultValue != null && defaultValue.value().length > 0)
             {
-                this.defaults.put(name, new CodeDefault(String.join(",", defaultValue.value()), location));
+                this.defaults.put(name,
+                        new CodeDefault(String.join(",", defaultValue.value()), location, parameter.getType()));
             }
             else if (!BeanUtils.isSimpleProperty(parameter.getType()) && isApplicationType(parameter.getType()))
             {
                 introspectConstructor(parameter.getType(), name, location, depth + 1);
             }
+        }
+    }
+
+    private @Nullable Class<?> resolveType(@Nullable String typeName)
+    {
+        if (typeName == null || typeName.isBlank())
+        {
+            return null;
+        }
+        int generic = typeName.indexOf('<');
+        String raw = (generic >= 0) ? typeName.substring(0, generic) : typeName;
+        try
+        {
+            return ClassUtils.forName(raw.trim(), this.classLoader);
+        }
+        catch (ClassNotFoundException | LinkageError | IllegalArgumentException ex)
+        {
+            return null;
         }
     }
 
@@ -319,7 +342,7 @@ final class CodeDefaults
         return String.valueOf(value);
     }
 
-    record CodeDefault(Object value, String source)
+    record CodeDefault(Object value, String source, @Nullable Class<?> type)
     {
     }
 
