@@ -3,6 +3,7 @@ package com.ethlo.spring.configreporter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -121,7 +122,30 @@ final class ReportFormatter
             }
             out.append(nl).append(rule);
         }
+        appendInactiveOwners(out, report);
         return out.toString();
+    }
+
+    // Names the classes behind inactive rows, so it is clear which feature or module they belong to
+    private static void appendInactiveOwners(StringBuilder out, ConfigUsageReport report)
+    {
+        Map<String, Long> owners = report.properties()
+                .stream()
+                .filter((p) -> p.usage() == ConfigUsageReport.Usage.INACTIVE && p.note() != null)
+                .collect(Collectors.groupingBy((p) -> INACTIVE_NOTE.matcher(p.note()).replaceAll("$1"),
+                        TreeMap::new, Collectors.counting()));
+        if (owners.isEmpty())
+        {
+            return;
+        }
+        String nl = System.lineSeparator();
+        out.append(nl).append("Inactive: declared by classes that were not bound in this run:");
+        owners.forEach((owner, count) -> out.append(nl)
+                .append("  ")
+                .append(owner)
+                .append(" (")
+                .append(count)
+                .append((count == 1) ? " property)" : " properties)"));
     }
 
     private static String rule(int[] widths)
@@ -214,8 +238,11 @@ final class ReportFormatter
 
     private static final int MAX_SOURCE_LENGTH = 40;
 
+    private static final Pattern INACTIVE_NOTE = Pattern.compile("^Declared by (.+), which was not bound in this run$");
+
     private static final List<Group> GROUPS = List.of(new Group("unbound", "unbound"),
             new Group("unused", "unused"),
+            new Group("inactive", "inactive"),
             new Group("deprecated", "deprecated"),
             new Group("differs", "differ from default"),
             new Group("redundant", "redundant"),
@@ -225,7 +252,12 @@ final class ReportFormatter
     {
         if (!p.used())
         {
-            return (p.usage() == ConfigUsageReport.Usage.UNBOUND) ? "unbound" : "unused";
+            return switch (p.usage())
+            {
+                case UNBOUND -> "unbound";
+                case INACTIVE -> "inactive";
+                default -> "unused";
+            };
         }
         if (p.deprecation() != null)
         {

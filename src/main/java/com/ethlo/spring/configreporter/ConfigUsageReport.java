@@ -123,6 +123,14 @@ public record ConfigUsageReport(Instant generatedAt, @Nullable Instant startupCo
         UNBOUND,
 
         /**
+         * No lookup was recorded. Configuration metadata declares the property for a
+         * {@code @ConfigurationProperties} class that was not bound in this run, for
+         * example because its bean is conditional, lazy, or in a module that is not
+         * active. It may be used where that code runs.
+         */
+        INACTIVE,
+
+        /**
          * No lookup was recorded.
          */
         NONE

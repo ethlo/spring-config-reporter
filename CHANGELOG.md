@@ -14,4 +14,5 @@ First release.
 - `configusage` actuator endpoint with a live report.
 - Masking of sensitive values (`config-reporter.show-values`).
 - `unbound` status for properties under a `@ConfigurationProperties` prefix that match no property of the bean.
+- `inactive` status for properties declared by a `@ConfigurationProperties` class that was not bound in this run, with the classes listed below the table.
 - Properties injected with `@Value` into a created bean count as used (`REFERENCED`), also when the lookup bypasses tracking.

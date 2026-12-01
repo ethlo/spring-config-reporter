@@ -23,9 +23,11 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.beans.BeanUtils;
 import org.springframework.beans.BeanWrapper;
 import org.springframework.beans.BeanWrapperImpl;
+import org.springframework.boot.configurationmetadata.ConfigurationMetadataGroup;
 import org.springframework.boot.configurationmetadata.ConfigurationMetadataProperty;
 import org.springframework.boot.configurationmetadata.ConfigurationMetadataRepository;
 import org.springframework.boot.configurationmetadata.ConfigurationMetadataRepositoryJsonBuilder;
+import org.springframework.boot.configurationmetadata.ConfigurationMetadataSource;
 import org.springframework.boot.context.properties.bind.BindConstructorProvider;
 import org.springframework.boot.context.properties.bind.BindMethod;
 import org.springframework.boot.context.properties.bind.DataObjectPropertyName;
@@ -56,6 +58,8 @@ final class CodeDefaults
     private final Map<ConfigurationPropertyName, Deprecation> deprecations = new LinkedHashMap<>();
 
     private final Map<ConfigurationPropertyName, String> descriptions = new LinkedHashMap<>();
+
+    private final Map<ConfigurationPropertyName, Declaration> declarations = new LinkedHashMap<>();
 
     private final ClassLoader classLoader;
 
@@ -107,6 +111,15 @@ final class CodeDefaults
         return this.descriptions.get(name);
     }
 
+    /**
+     * The class that declares the property according to configuration metadata, if known.
+     */
+    @Nullable
+    Declaration getDeclaration(ConfigurationPropertyName name)
+    {
+        return this.declarations.get(name);
+    }
+
     private void loadMetadata()
     {
         PathMatchingResourcePatternResolver resolver = new PathMatchingResourcePatternResolver(this.classLoader);
@@ -134,12 +147,55 @@ final class CodeDefaults
                     {
                         addMetadata(property);
                     }
+                    addDeclarations(repository, location(resource));
                 }
                 catch (Exception ex)
                 {
                     // Ignore unreadable metadata
                 }
             }
+        }
+    }
+
+    private void addDeclarations(ConfigurationMetadataRepository repository, @Nullable String location)
+    {
+        for (ConfigurationMetadataGroup group : repository.getAllGroups().values())
+        {
+            for (ConfigurationMetadataSource source : group.getSources().values())
+            {
+                if (source.getType() == null)
+                {
+                    continue;
+                }
+                for (String id : source.getProperties().keySet())
+                {
+                    ConfigurationPropertyName name = ConfigUsageTracker.toName(id);
+                    if (name != null)
+                    {
+                        this.declarations.putIfAbsent(name, new Declaration(source.getType(), location));
+                    }
+                }
+            }
+        }
+    }
+
+    // The jar file name, or null for a directory such as target/classes
+    private static @Nullable String location(Resource resource)
+    {
+        try
+        {
+            String url = resource.getURL().toString();
+            int separator = url.indexOf("!/");
+            if (separator < 0)
+            {
+                return null;
+            }
+            String jar = url.substring(0, separator);
+            return jar.substring(jar.lastIndexOf('/') + 1);
+        }
+        catch (IOException ex)
+        {
+            return null;
         }
     }
 
@@ -387,6 +443,16 @@ final class CodeDefaults
     }
 
     record CodeDefault(Object value, String source, @Nullable TypeDescriptor type)
+    {
+    }
+
+    /**
+     * Where configuration metadata says a property is declared.
+     *
+     * @param type the declaring {@code @ConfigurationProperties} type
+     * @param location the jar that holds the metadata, or {@code null} for a directory
+     */
+    record Declaration(String type, @Nullable String location)
     {
     }
 
