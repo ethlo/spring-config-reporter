@@ -44,7 +44,8 @@ Config report: 1 unbound, 1 unused, 2 differ from default, 1 redundant (23 check
 | Status | Meaning |
 |---|---|
 | `unbound` | Under the prefix of a `@ConfigurationProperties` bean that has no matching property, and not read in any other way. Binding ignores it, so it is a typo or a property removed from the code. The safest to delete. |
-| `unused` | Loaded but not read during startup: an obsolete setting, one for a library that is not on the classpath, one for a bean or feature that is switched off in this deployment, or one that is only read later. Check the last two before deleting. |
+| `unused` | Loaded but not read during startup, and nothing on the classpath declares it: an obsolete setting, one for a library that is no longer on the classpath, or one that is only read later or read directly with `System.getenv`/`System.getProperty`. |
+| `inactive` | Not read, and configuration metadata declares it for a `@ConfigurationProperties` class that was not bound in this run, for example because its bean is conditional or lazy. Below the table, the log names these classes. It may be needed where that feature is switched on, so check before deleting. |
 | `deprecated` | Used, and marked deprecated in the configuration metadata. The Default column names the replacement. |
 | `differs` | Differs from the default: the classpath value if the setting overrides one, otherwise the code default. |
 | `redundant` | Set to its default value, so the setting can be removed. |

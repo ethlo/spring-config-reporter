@@ -93,7 +93,7 @@ public class ConfigUsageReporter
             }
             ConfigUsageTracker.Access access = accesses.get(property.name());
             Entry effective = property.entries().get(0);
-            Usage usage = usage(property, access);
+            Usage usage = usage(property, access, defaults);
             if (!isUsed(usage) && effective.systemSource() && !this.properties.isIncludeSystemSources())
             {
                 continue;
@@ -147,6 +147,16 @@ public class ConfigUsageReporter
             note = (owner != null) ? "No matching property in @ConfigurationProperties(\"" + owner.prefix() + "\") "
                     + owner.type().getName() : null;
         }
+        else if (usage == Usage.INACTIVE)
+        {
+            CodeDefaults.Declaration declaration = defaults.getDeclaration(property.name());
+            if (declaration != null)
+            {
+                note = "Declared by " + declaration.type()
+                        + ((declaration.location() != null) ? " in " + declaration.location() : "")
+                        + ", which was not bound in this run";
+            }
+        }
         return new PropertyReport(name, mask(name, effective.resolved()), rawValue, isUsed(usage), usage,
                 (access != null) ? access.count.get() : 0, effective.source(), effective.origin(), shadowed,
                 classpathDefault, codeDefault, status, List.copyOf(references),
@@ -155,7 +165,7 @@ public class ConfigUsageReporter
 
     private static boolean isUsed(Usage usage)
     {
-        return usage != Usage.NONE && usage != Usage.UNBOUND;
+        return usage != Usage.NONE && usage != Usage.UNBOUND && usage != Usage.INACTIVE;
     }
 
     /**
@@ -196,7 +206,7 @@ public class ConfigUsageReporter
         return DefaultStatus.NO_KNOWN_DEFAULT;
     }
 
-    private Usage usage(Property property, ConfigUsageTracker.@Nullable Access access)
+    private Usage usage(Property property, ConfigUsageTracker.@Nullable Access access, CodeDefaults defaults)
     {
         if (access != null)
         {
@@ -213,7 +223,19 @@ public class ConfigUsageReporter
                 return Usage.ASSUMED;
             }
         }
-        return (findOwner(property.name()) != null) ? Usage.UNBOUND : Usage.NONE;
+        if (findOwner(property.name()) != null)
+        {
+            return Usage.UNBOUND;
+        }
+        CodeDefaults.Declaration declaration = defaults.getDeclaration(property.name());
+        return (declaration != null && !isBound(declaration.type())) ? Usage.INACTIVE : Usage.NONE;
+    }
+
+    private boolean isBound(String typeName)
+    {
+        return this.beanPostProcessor.getPropertiesClasses()
+                .stream()
+                .anyMatch((c) -> c.type().getName().equals(typeName) || typeName.equals(c.type().getCanonicalName()));
     }
 
     private boolean isExcluded(String name)

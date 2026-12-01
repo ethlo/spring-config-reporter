@@ -217,6 +217,29 @@ class ConfigUsageReporterIntegrationTests
     }
 
     @Test
+    void propertyReadByConditionIsUsed()
+    {
+        assertThat(property("feature.switch").used()).isTrue();
+    }
+
+    @Test
+    void propertyOfBeanThatWasNotCreatedIsInactive()
+    {
+        PropertyReport retries = property("switched.retries");
+        assertThat(retries.used()).isFalse();
+        assertThat(retries.usage()).isEqualTo(Usage.INACTIVE);
+        assertThat(retries.note()).contains("SwitchedOffProperties").contains("not bound in this run");
+        assertThat(retries.codeDefault().value()).isEqualTo("3");
+    }
+
+    @Test
+    void propertyDeclaredByBoundClassIsNotInactive()
+    {
+        assertThat(property("orphan.setting").usage()).isEqualTo(Usage.NONE);
+        assertThat(property("demo.typo-property").usage()).isEqualTo(Usage.UNBOUND);
+    }
+
+    @Test
     void springBootTestMarkerIsHidden()
     {
         assertThat(this.report.properties()).noneMatch((p) -> p.name().contains("springboottestcontextbootstrapper"));
@@ -335,7 +358,11 @@ class ConfigUsageReporterIntegrationTests
     void startupLogContainsReport(CapturedOutput output)
     {
         assertThat(output)
-                .contains("Config report: 5 unbound, 4 unused, 9 differ from default, 9 redundant (32 checked)")
+                .contains("Config report: 5 unbound, 4 unused, 1 inactive, 9 differ from default, 9 redundant "
+                        + "(34 checked)")
+                .containsPattern("\\| inactive +\\| switched\\.retries +\\| 3 +\\| 3 +\\| application\\.properties:33 +\\|")
+                .contains("Inactive: declared by classes that were not bound in this run:"
+                        + System.lineSeparator() + "  com.ethlo.spring.configreporter.app.SwitchedOffProperties (1 property)")
                 .containsPattern("\\| Status +\\| Property +\\| Value +\\| Default +\\| Source +\\|")
                 .containsPattern("\\| unbound +\\| demo\\.typo-property +\\| oops +\\| +\\| application\\.properties:8 +\\|")
                 .containsPattern("\\| unused +\\| orphan\\.setting +\\| x +\\| +\\| application\\.properties:31 +\\|")
