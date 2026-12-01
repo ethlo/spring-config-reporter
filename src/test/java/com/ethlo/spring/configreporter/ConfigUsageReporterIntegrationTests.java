@@ -263,13 +263,13 @@ class ConfigUsageReporterIntegrationTests
     @Test
     void startupLogContainsReport(CapturedOutput output)
     {
-        assertThat(output).contains("Config usage: ")
-                .containsPattern("STATUS +PROPERTY +VALUE +NOTE +SOURCE")
-                .containsPattern("unused +demo\\.typo-property +oops +application\\.properties:8")
-                .containsPattern("differs +demo\\.count +5 +default 1 +env DEMO_COUNT")
-                .containsPattern("differs +demo\\.name +cli-name +default classpath-name +--demo\\.name")
-                .containsPattern("redundant +demo\\.timeout +30s +application\\.properties:5")
-                .doesNotContain("classpath default:");
+        assertThat(output).contains("Config report: 6 unused, 7 differ from default, 7 redundant (23 checked)")
+                .containsPattern("\\| Status +\\| Property +\\| Value +\\| Default +\\| Source +\\|")
+                .containsPattern("\\| unused +\\| demo\\.typo-property +\\| oops +\\| +\\| application\\.properties:8 +\\|")
+                .containsPattern("\\| differs +\\| demo\\.count +\\| 5 +\\| 1 +\\| env DEMO_COUNT +\\|")
+                .containsPattern("\\| differs +\\| demo\\.name +\\| cli-name +\\| classpath-name +\\| --demo\\.name +\\|")
+                .containsPattern("\\| redundant +\\| demo\\.timeout +\\| 30s +\\| 30s +\\| application\\.properties:5 +\\|")
+                .doesNotContain("| used ");
     }
 
     private PropertyReport property(String name)

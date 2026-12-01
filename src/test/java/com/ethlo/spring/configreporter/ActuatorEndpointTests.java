@@ -46,8 +46,8 @@ class ActuatorEndpointTests
     @Test
     void summaryAtInfoAndDetailsAtDebug(CapturedOutput output)
     {
-        assertThat(output).contains("Config usage: ")
-                .doesNotContain("STATUS ")
+        assertThat(output).contains("Config report: ")
+                .doesNotContain("| Status ")
                 .contains("Property sources, highest precedence first:")
                 .contains("code default: code-name");
     }

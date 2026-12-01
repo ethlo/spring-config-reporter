@@ -23,23 +23,27 @@ No code or annotations needed: add the dependency and it activates through Sprin
 
 ### Startup log
 
-When the application is ready, a summary line and a table are logged at `INFO` (logger `com.ethlo.spring.configreporter.ConfigUsageReporter`). The default mode, `CHANGES`, lists one line per property that needs attention:
+When the application is ready, a summary line and a table are logged at `INFO` (logger `com.ethlo.spring.configreporter.ConfigUsageReporter`). The default mode, `CHANGES`, lists the properties that need attention, grouped by status:
 
 ```
-Config usage: 23 properties, 17 used, 6 unused, 7 differ from default, 7 set to default, 0 deprecated
-  STATUS     PROPERTY            VALUE     NOTE                    SOURCE
-  unused     demo.typo-property  oops                              application.properties:8
-  differs    demo.count          5         default 1               env DEMO_COUNT
-  differs    demo.name           cli-name  default classpath-name  --demo.name
-  redundant  demo.timeout        30s                               application.properties:5
-  (unused = not read during startup. Details: DEBUG logging for com.ethlo.spring.configreporter or /actuator/configusage)
+Config report: 6 unused, 7 differ from default, 7 redundant (23 checked)
++-----------+--------------------+----------+----------------+--------------------------+
+| Status    | Property           | Value    | Default        | Source                   |
++-----------+--------------------+----------+----------------+--------------------------+
+| unused    | demo.typo-property | oops     |                | application.properties:8 |
++-----------+--------------------+----------+----------------+--------------------------+
+| differs   | demo.count         | 5        | 1              | env DEMO_COUNT           |
+| differs   | demo.name          | cli-name | classpath-name | --demo.name              |
++-----------+--------------------+----------+----------------+--------------------------+
+| redundant | demo.timeout       | 30s      | 30s            | application.properties:5 |
++-----------+--------------------+----------+----------------+--------------------------+
 ```
 
 | Status | Meaning |
 |---|---|
 | `unused` | Loaded but not read during startup: a typo, an obsolete setting, or one that is only read later. |
-| `deprecated` | Used, and marked deprecated in the configuration metadata. The note names the replacement. |
-| `differs` | Differs from the default. The note shows the default: the classpath value if the setting overrides one, otherwise the code default. |
+| `deprecated` | Used, and marked deprecated in the configuration metadata. The Default column names the replacement. |
+| `differs` | Differs from the default: the classpath value if the setting overrides one, otherwise the code default. |
 | `redundant` | Set to its default value, so the setting can be removed. |
 
 With `DEBUG` logging for `com.ethlo.spring.configreporter`, a detailed report is logged as well, with every property, all defaults, and the values each setting overrides.
@@ -62,7 +66,7 @@ The endpoint can expose configuration values, so secure it like the `env` endpoi
 | Property | Default | Description |
 |---|---|---|
 | `config-reporter.enabled` | `true` | Turn tracking and reporting off entirely. |
-| `config-reporter.log.mode` | `CHANGES` | `OFF`, `SUMMARY` (summary line only), `CHANGES` (summary and properties that need attention) or `FULL` (summary and every property). |
+| `config-reporter.log.mode` | `CHANGES` | `OFF`, `SUMMARY` (summary line only), `CHANGES` (summary and a table of the properties that need attention) or `FULL` (summary and a table of every property). |
 | `config-reporter.log.max-value-length` | `40` | Truncate long values in the log. |
 | `config-reporter.show-values` | `MASKED` | `NEVER`, `MASKED` (keys containing password, secret, key, token, credential, vcap_services; and passwords in URIs) or `ALWAYS`. |
 | `config-reporter.additional-keys-to-mask` | | Extra key fragments to mask. |

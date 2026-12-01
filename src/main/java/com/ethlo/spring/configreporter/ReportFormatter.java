@@ -1,11 +1,12 @@
 package com.ethlo.spring.configreporter;
 
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 import org.jspecify.annotations.Nullable;
 
@@ -27,44 +28,77 @@ final class ReportFormatter
 
     String summary(ConfigUsageReport report)
     {
-        Summary s = report.summary();
-        return String.format(
-                "Config usage: %d properties, %d used, %d unused, %d differ from default, %d set to default, %d deprecated",
-                s.total(), s.used(), s.unused(), s.differsFromDefault(), s.sameAsDefault(), s.deprecated());
+        Map<String, Long> counts = report.properties()
+                .stream()
+                .collect(Collectors.groupingBy(ReportFormatter::label, Collectors.counting()));
+        StringBuilder out = new StringBuilder("Config report: ");
+        String separator = "";
+        for (Group group : GROUPS)
+        {
+            long count = counts.getOrDefault(group.label(), 0L);
+            if (count > 0 && !"used".equals(group.label()))
+            {
+                out.append(separator).append(count).append(' ').append(group.summary());
+                separator = ", ";
+            }
+        }
+        if (separator.isEmpty())
+        {
+            out.append("nothing to report");
+        }
+        return out.append(" (").append(report.properties().size()).append(" checked)").toString();
     }
 
     /**
-     * Summary plus one line per property that needs attention: unused, deprecated, different from the default, or
-     * set to its default value.
+     * Summary plus the properties that need attention, grouped by status: unused, deprecated, different from the
+     * default, and set to the default value.
      */
     String changes(ConfigUsageReport report)
     {
-        return table(report, (p) -> !"used".equals(label(p)));
+        return grouped(report, false);
     }
 
     /**
-     * Summary plus one line per property.
+     * Summary plus every property, grouped by status.
      */
     String all(ConfigUsageReport report)
     {
-        return table(report, (p) -> true);
+        return grouped(report, true);
     }
 
-    private String table(ConfigUsageReport report, Predicate<PropertyReport> filter)
+    private String grouped(ConfigUsageReport report, boolean includeUsed)
     {
-        List<String[]> rows = new ArrayList<>();
-        rows.add(new String[] { "STATUS", "PROPERTY", "VALUE", "NOTE", "SOURCE" });
-        report.properties()
-                .stream()
-                .filter(filter)
-                .sorted(Comparator.comparingInt((PropertyReport p) -> ORDER.indexOf(label(p)))
-                        .thenComparing(PropertyReport::name))
-                .forEach((p) -> rows.add(new String[] { label(p), p.name(), truncate(p.value()), note(p),
-                        shortSource(p.origin(), p.source()) }));
-        StringBuilder out = new StringBuilder(summary(report));
-        if (rows.size() > 1)
+        String[] header = { "Status", "Property", "Value", "Default", "Source" };
+        List<List<String[]>> sections = new ArrayList<>();
+        for (Group group : GROUPS)
         {
-            int[] widths = new int[5];
+            if ("used".equals(group.label()) && !includeUsed)
+            {
+                continue;
+            }
+            List<String[]> rows = report.properties()
+                    .stream()
+                    .filter((p) -> group.label().equals(label(p)))
+                    .map((p) -> new String[] { group.label(), p.name(), truncate(p.value()), defaultCell(p),
+                            shortSource(p.origin(), p.source()) })
+                    .toList();
+            if (!rows.isEmpty())
+            {
+                sections.add(rows);
+            }
+        }
+        StringBuilder out = new StringBuilder(summary(report));
+        if (sections.isEmpty())
+        {
+            return out.toString();
+        }
+        int[] widths = new int[header.length];
+        for (int i = 0; i < header.length; i++)
+        {
+            widths[i] = header[i].length();
+        }
+        for (List<String[]> rows : sections)
+        {
             for (String[] row : rows)
             {
                 for (int i = 0; i < row.length; i++)
@@ -72,28 +106,71 @@ final class ReportFormatter
                     widths[i] = Math.max(widths[i], row[i].length());
                 }
             }
+        }
+        String rule = rule(widths);
+        String nl = System.lineSeparator();
+        out.append(nl).append(rule).append(nl).append(row(header, widths)).append(nl).append(rule);
+        for (List<String[]> rows : sections)
+        {
             for (String[] row : rows)
             {
-                StringBuilder line = new StringBuilder("  ");
-                for (int i = 0; i < row.length; i++)
-                {
-                    line.append(row[i]);
-                    if (i < row.length - 1)
-                    {
-                        line.append(" ".repeat(widths[i] - row[i].length() + 2));
-                    }
-                }
-                out.append(System.lineSeparator()).append(line.toString().stripTrailing());
+                out.append(nl).append(row(row, widths));
             }
-            out.append(System.lineSeparator())
-                    .append("  (unused = not read during startup. Details: DEBUG logging for ")
-                    .append(ConfigUsageReporter.class.getPackageName())
-                    .append(" or /actuator/configusage)");
+            out.append(nl).append(rule);
         }
         return out.toString();
     }
 
-    private static final List<String> ORDER = List.of("unused", "deprecated", "differs", "redundant", "used");
+    private static String rule(int[] widths)
+    {
+        StringBuilder line = new StringBuilder("+");
+        for (int width : widths)
+        {
+            line.append("-".repeat(width + 2)).append('+');
+        }
+        return line.toString();
+    }
+
+    private static String row(String[] cells, int[] widths)
+    {
+        StringBuilder line = new StringBuilder("|");
+        for (int i = 0; i < cells.length; i++)
+        {
+            line.append(' ').append(cells[i]).append(" ".repeat(widths[i] - cells[i].length())).append(" |");
+        }
+        return line.toString();
+    }
+
+    private String defaultCell(PropertyReport p)
+    {
+        if (p.deprecation() != null && p.deprecation().replacement() != null)
+        {
+            return "use " + p.deprecation().replacement();
+        }
+        if (p.status() == DefaultStatus.OVERRIDES_CLASSPATH_DEFAULT && p.classpathDefault() != null)
+        {
+            return truncate(p.classpathDefault().value());
+        }
+        if (p.codeDefault() != null)
+        {
+            return truncate(p.codeDefault().value());
+        }
+        if (p.classpathDefault() != null && !p.classpathDefault().source().equals(p.origin()))
+        {
+            return truncate(p.classpathDefault().value());
+        }
+        return "";
+    }
+
+    private record Group(String label, String summary)
+    {
+    }
+
+    private static final List<Group> GROUPS = List.of(new Group("unused", "unused"),
+            new Group("deprecated", "deprecated"),
+            new Group("differs", "differ from default"),
+            new Group("redundant", "redundant"),
+            new Group("used", "used"));
 
     static String label(PropertyReport p)
     {
@@ -111,23 +188,6 @@ final class ReportFormatter
             case SAME_AS_DEFAULT -> "redundant";
             default -> "used";
         };
-    }
-
-    private String note(PropertyReport p)
-    {
-        if (p.deprecation() != null && p.deprecation().replacement() != null)
-        {
-            return "replaced by " + p.deprecation().replacement();
-        }
-        if (p.status() == DefaultStatus.OVERRIDES_CLASSPATH_DEFAULT && p.classpathDefault() != null)
-        {
-            return "default " + truncate(p.classpathDefault().value());
-        }
-        if (p.status() == DefaultStatus.DIFFERS_FROM_CODE_DEFAULT && p.codeDefault() != null)
-        {
-            return "default " + truncate(p.codeDefault().value());
-        }
-        return "";
     }
 
     private static final Pattern RESOURCE_ORIGIN = Pattern
