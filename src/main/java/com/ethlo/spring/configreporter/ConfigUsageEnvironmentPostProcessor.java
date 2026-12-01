@@ -11,6 +11,13 @@ import org.springframework.core.env.ConfigurableEnvironment;
  */
 public class ConfigUsageEnvironmentPostProcessor implements EnvironmentPostProcessor, Ordered
 {
+    /**
+     * Create the post-processor. Instantiated by Spring Boot through {@code META-INF/spring.factories}.
+     */
+    public ConfigUsageEnvironmentPostProcessor()
+    {
+    }
+
     @Override
     public void postProcessEnvironment(ConfigurableEnvironment environment, SpringApplication application)
     {
