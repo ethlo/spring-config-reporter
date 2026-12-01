@@ -30,7 +30,8 @@ class ActuatorEndpointTests
     void endpointReturnsReport() throws Exception
     {
         String body = get("/actuator/configusage");
-        assertThat(body).contains("\"summary\"").contains("\"demo.typo-property\"").contains("\"server.port\"");
+        assertThat(body).contains("\"summary\"").contains("\"demo.typo-property\"").contains("\"server.port\"")
+                .doesNotContain("local.server.port");
     }
 
     @Test
