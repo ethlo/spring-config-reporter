@@ -44,10 +44,14 @@ class ConfigUsageStartupLogger implements ApplicationListener<ApplicationReadyEv
                 String text = switch (mode)
                 {
                     case SUMMARY -> formatter.summary(report);
-                    case FULL -> formatter.full(report);
+                    case FULL -> formatter.all(report);
                     default -> formatter.changes(report);
                 };
                 logger.info(text);
+                if (logger.isDebugEnabled())
+                {
+                    logger.debug(formatter.details(report));
+                }
             }
             catch (RuntimeException ex)
             {

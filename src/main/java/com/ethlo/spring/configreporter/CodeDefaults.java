@@ -7,6 +7,8 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.Parameter;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.temporal.ChronoUnit;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.IdentityHashMap;
@@ -29,6 +31,7 @@ import org.springframework.boot.context.properties.bind.DataObjectPropertyName;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 import org.springframework.boot.context.properties.bind.Name;
 import org.springframework.boot.context.properties.source.ConfigurationPropertyName;
+import org.springframework.boot.convert.DurationStyle;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.util.ClassUtils;
@@ -323,6 +326,21 @@ final class CodeDefaults
         return (canonical != null) ? canonical.toString() : joined;
     }
 
+    private static String formatDuration(Duration duration)
+    {
+        // Largest unit that represents the duration exactly, in Spring Boot's simple notation
+        for (ChronoUnit unit : new ChronoUnit[] { ChronoUnit.DAYS, ChronoUnit.HOURS, ChronoUnit.MINUTES,
+                ChronoUnit.SECONDS, ChronoUnit.MILLIS })
+        {
+            Duration unitDuration = unit.getDuration();
+            if (duration.toNanos() % unitDuration.toNanos() == 0)
+            {
+                return DurationStyle.SIMPLE.print(duration, unit);
+            }
+        }
+        return DurationStyle.SIMPLE.print(duration);
+    }
+
     static String format(@Nullable Object value)
     {
         if (value == null)
@@ -334,6 +352,10 @@ final class CodeDefaults
             return java.util.Arrays.stream(ObjectUtils.toObjectArray(value))
                     .map(String::valueOf)
                     .collect(Collectors.joining(","));
+        }
+        if (value instanceof Duration duration)
+        {
+            return formatDuration(duration);
         }
         if (value instanceof Collection<?> collection)
         {
