@@ -40,230 +40,290 @@ import org.springframework.util.ObjectUtils;
  * {@code @Value("${key:default}")} expressions, and
  * {@code META-INF/spring-configuration-metadata.json} files on the classpath.
  */
-final class CodeDefaults {
+final class CodeDefaults
+{
+    private static final int MAX_DEPTH = 6;
 
-	private static final int MAX_DEPTH = 6;
+    private final Map<String, CodeDefault> defaults = new LinkedHashMap<>();
 
-	private final Map<String, CodeDefault> defaults = new LinkedHashMap<>();
+    private final Map<String, Deprecation> deprecations = new LinkedHashMap<>();
 
-	private final Map<String, Deprecation> deprecations = new LinkedHashMap<>();
+    private final Map<String, String> descriptions = new LinkedHashMap<>();
 
-	private final Map<String, String> descriptions = new LinkedHashMap<>();
+    private CodeDefaults()
+    {
+    }
 
-	private CodeDefaults() {
-	}
+    static CodeDefaults load(ClassLoader classLoader, Collection<ConfigUsageBeanPostProcessor.PropertiesClass> classes,
+            Map<String, String> valueDefaults, Map<String, Set<String>> valueReferences)
+    {
+        CodeDefaults result = new CodeDefaults();
+        result.loadMetadata(classLoader);
+        valueDefaults.forEach((name, value) -> {
+            Set<String> locations = valueReferences.getOrDefault(name, Collections.emptySet());
+            String location = locations.isEmpty() ? "@Value" : locations.iterator().next();
+            result.defaults.put(name, new CodeDefault(value, location));
+        });
+        for (ConfigUsageBeanPostProcessor.PropertiesClass propertiesClass : classes)
+        {
+            try
+            {
+                result.introspect(propertiesClass);
+            }
+            catch (RuntimeException | LinkageError ex)
+            {
+                // Best effort only
+            }
+        }
+        return result;
+    }
 
-	static CodeDefaults load(ClassLoader classLoader, Collection<ConfigUsageBeanPostProcessor.PropertiesClass> classes,
-			Map<String, String> valueDefaults, Map<String, Set<String>> valueReferences) {
-		CodeDefaults result = new CodeDefaults();
-		result.loadMetadata(classLoader);
-		valueDefaults.forEach((name, value) -> {
-			Set<String> locations = valueReferences.getOrDefault(name, Collections.emptySet());
-			String location = locations.isEmpty() ? "@Value" : locations.iterator().next();
-			result.defaults.put(name, new CodeDefault(value, location));
-		});
-		for (ConfigUsageBeanPostProcessor.PropertiesClass propertiesClass : classes) {
-			try {
-				result.introspect(propertiesClass);
-			}
-			catch (RuntimeException | LinkageError ex) {
-				// Best effort only
-			}
-		}
-		return result;
-	}
+    @Nullable
+    CodeDefault get(String name)
+    {
+        return this.defaults.get(name);
+    }
 
-	@Nullable CodeDefault get(String name) {
-		return this.defaults.get(name);
-	}
+    @Nullable
+    Deprecation getDeprecation(String name)
+    {
+        return this.deprecations.get(name);
+    }
 
-	@Nullable Deprecation getDeprecation(String name) {
-		return this.deprecations.get(name);
-	}
+    @Nullable
+    String getDescription(String name)
+    {
+        return this.descriptions.get(name);
+    }
 
-	@Nullable String getDescription(String name) {
-		return this.descriptions.get(name);
-	}
+    private void loadMetadata(ClassLoader classLoader)
+    {
+        PathMatchingResourcePatternResolver resolver = new PathMatchingResourcePatternResolver(classLoader);
+        for (String pattern : new String[]{"classpath*:META-INF/spring-configuration-metadata.json",
+                "classpath*:META-INF/additional-spring-configuration-metadata.json"})
+        {
+            Resource[] resources;
+            try
+            {
+                resources = resolver.getResources(pattern);
+            }
+            catch (IOException ex)
+            {
+                continue;
+            }
+            for (Resource resource : resources)
+            {
+                try (InputStream in = resource.getInputStream())
+                {
+                    ConfigurationMetadataRepository repository = ConfigurationMetadataRepositoryJsonBuilder
+                            .create(StandardCharsets.UTF_8)
+                            .withJsonResource(in)
+                            .build();
+                    for (ConfigurationMetadataProperty property : repository.getAllProperties().values())
+                    {
+                        addMetadata(property);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    // Ignore unreadable metadata
+                }
+            }
+        }
+    }
 
-	private void loadMetadata(ClassLoader classLoader) {
-		PathMatchingResourcePatternResolver resolver = new PathMatchingResourcePatternResolver(classLoader);
-		for (String pattern : new String[] { "classpath*:META-INF/spring-configuration-metadata.json",
-				"classpath*:META-INF/additional-spring-configuration-metadata.json" }) {
-			Resource[] resources;
-			try {
-				resources = resolver.getResources(pattern);
-			}
-			catch (IOException ex) {
-				continue;
-			}
-			for (Resource resource : resources) {
-				try (InputStream in = resource.getInputStream()) {
-					ConfigurationMetadataRepository repository = ConfigurationMetadataRepositoryJsonBuilder
-						.create(StandardCharsets.UTF_8)
-						.withJsonResource(in)
-						.build();
-					for (ConfigurationMetadataProperty property : repository.getAllProperties().values()) {
-						addMetadata(property);
-					}
-				}
-				catch (Exception ex) {
-					// Ignore unreadable metadata
-				}
-			}
-		}
-	}
+    private void addMetadata(ConfigurationMetadataProperty property)
+    {
+        String id = property.getId();
+        if (id == null)
+        {
+            return;
+        }
+        Object defaultValue = property.getDefaultValue();
+        if (defaultValue != null)
+        {
+            this.defaults.putIfAbsent(id, new CodeDefault(defaultValue, "spring-configuration-metadata.json"));
+        }
+        if (property.getDescription() != null)
+        {
+            this.descriptions.putIfAbsent(id, property.getShortDescription());
+        }
+        if (property.isDeprecated())
+        {
+            org.springframework.boot.configurationmetadata.Deprecation deprecation = property.getDeprecation();
+            this.deprecations.putIfAbsent(id,
+                    new Deprecation((deprecation != null) ? deprecation.getReason() : null,
+                            (deprecation != null) ? deprecation.getReplacement() : null,
+                            (deprecation != null && deprecation.getLevel() != null)
+                                    ? deprecation.getLevel().name().toLowerCase()
+                                    : "warning"));
+        }
+    }
 
-	private void addMetadata(ConfigurationMetadataProperty property) {
-		String id = property.getId();
-		if (id == null) {
-			return;
-		}
-		Object defaultValue = property.getDefaultValue();
-		if (defaultValue != null) {
-			this.defaults.putIfAbsent(id, new CodeDefault(defaultValue, "spring-configuration-metadata.json"));
-		}
-		if (property.getDescription() != null) {
-			this.descriptions.putIfAbsent(id, property.getShortDescription());
-		}
-		if (property.isDeprecated()) {
-			org.springframework.boot.configurationmetadata.Deprecation deprecation = property.getDeprecation();
-			this.deprecations.putIfAbsent(id,
-					new Deprecation((deprecation != null) ? deprecation.getReason() : null,
-							(deprecation != null) ? deprecation.getReplacement() : null,
-							(deprecation != null && deprecation.getLevel() != null)
-									? deprecation.getLevel().name().toLowerCase() : "warning"));
-		}
-	}
+    private void introspect(ConfigUsageBeanPostProcessor.PropertiesClass propertiesClass)
+    {
+        String location = "@ConfigurationProperties " + propertiesClass.type().getName();
+        if (propertiesClass.bindMethod() == BindMethod.VALUE_OBJECT)
+        {
+            introspectConstructor(propertiesClass.type(), propertiesClass.prefix(), location, 0);
+        }
+        else
+        {
+            Object instance = instantiate(propertiesClass.type());
+            if (instance != null)
+            {
+                introspectBean(instance, propertiesClass.prefix(), location, 0,
+                        Collections.newSetFromMap(new IdentityHashMap<>()));
+            }
+        }
+    }
 
-	private void introspect(ConfigUsageBeanPostProcessor.PropertiesClass propertiesClass) {
-		String location = "@ConfigurationProperties " + propertiesClass.type().getName();
-		if (propertiesClass.bindMethod() == BindMethod.VALUE_OBJECT) {
-			introspectConstructor(propertiesClass.type(), propertiesClass.prefix(), location, 0);
-		}
-		else {
-			Object instance = instantiate(propertiesClass.type());
-			if (instance != null) {
-				introspectBean(instance, propertiesClass.prefix(), location, 0,
-						Collections.newSetFromMap(new IdentityHashMap<>()));
-			}
-		}
-	}
+    private void introspectBean(Object instance, String prefix, String location, int depth, Set<Object> seen)
+    {
+        if (depth > MAX_DEPTH || !seen.add(instance))
+        {
+            return;
+        }
+        BeanWrapper wrapper = new BeanWrapperImpl(instance);
+        for (PropertyDescriptor descriptor : wrapper.getPropertyDescriptors())
+        {
+            if (descriptor.getReadMethod() == null || "class".equals(descriptor.getName()))
+            {
+                continue;
+            }
+            Object value;
+            try
+            {
+                value = wrapper.getPropertyValue(descriptor.getName());
+            }
+            catch (RuntimeException ex)
+            {
+                continue;
+            }
+            if (value == null)
+            {
+                continue;
+            }
+            String name = join(prefix, DataObjectPropertyName.toDashedForm(descriptor.getName()));
+            if (isLeaf(value))
+            {
+                if (!isEmptyContainer(value))
+                {
+                    this.defaults.put(name, new CodeDefault(value, location));
+                }
+            }
+            else if (!(value instanceof Map) && isApplicationType(value.getClass()))
+            {
+                introspectBean(value, name, location, depth + 1, seen);
+            }
+        }
+    }
 
-	private void introspectBean(Object instance, String prefix, String location, int depth, Set<Object> seen) {
-		if (depth > MAX_DEPTH || !seen.add(instance)) {
-			return;
-		}
-		BeanWrapper wrapper = new BeanWrapperImpl(instance);
-		for (PropertyDescriptor descriptor : wrapper.getPropertyDescriptors()) {
-			if (descriptor.getReadMethod() == null || "class".equals(descriptor.getName())) {
-				continue;
-			}
-			Object value;
-			try {
-				value = wrapper.getPropertyValue(descriptor.getName());
-			}
-			catch (RuntimeException ex) {
-				continue;
-			}
-			if (value == null) {
-				continue;
-			}
-			String name = join(prefix, DataObjectPropertyName.toDashedForm(descriptor.getName()));
-			if (isLeaf(value)) {
-				if (!isEmptyContainer(value)) {
-					this.defaults.put(name, new CodeDefault(value, location));
-				}
-			}
-			else if (!(value instanceof Map) && isApplicationType(value.getClass())) {
-				introspectBean(value, name, location, depth + 1, seen);
-			}
-		}
-	}
+    private void introspectConstructor(Class<?> type, String prefix, String location, int depth)
+    {
+        if (depth > MAX_DEPTH)
+        {
+            return;
+        }
+        Constructor<?> constructor = BindConstructorProvider.DEFAULT.getBindConstructor(type, depth > 0);
+        if (constructor == null)
+        {
+            return;
+        }
+        for (Parameter parameter : constructor.getParameters())
+        {
+            Name nameAnnotation = parameter.getAnnotation(Name.class);
+            String simpleName = (nameAnnotation != null) ? nameAnnotation.value() : parameter.getName();
+            String name = join(prefix, DataObjectPropertyName.toDashedForm(simpleName));
+            DefaultValue defaultValue = parameter.getAnnotation(DefaultValue.class);
+            if (defaultValue != null && defaultValue.value().length > 0)
+            {
+                this.defaults.put(name, new CodeDefault(String.join(",", defaultValue.value()), location));
+            }
+            else if (!BeanUtils.isSimpleProperty(parameter.getType()) && isApplicationType(parameter.getType()))
+            {
+                introspectConstructor(parameter.getType(), name, location, depth + 1);
+            }
+        }
+    }
 
-	private void introspectConstructor(Class<?> type, String prefix, String location, int depth) {
-		if (depth > MAX_DEPTH) {
-			return;
-		}
-		Constructor<?> constructor = BindConstructorProvider.DEFAULT.getBindConstructor(type, depth > 0);
-		if (constructor == null) {
-			return;
-		}
-		for (Parameter parameter : constructor.getParameters()) {
-			Name nameAnnotation = parameter.getAnnotation(Name.class);
-			String simpleName = (nameAnnotation != null) ? nameAnnotation.value() : parameter.getName();
-			String name = join(prefix, DataObjectPropertyName.toDashedForm(simpleName));
-			DefaultValue defaultValue = parameter.getAnnotation(DefaultValue.class);
-			if (defaultValue != null && defaultValue.value().length > 0) {
-				this.defaults.put(name, new CodeDefault(String.join(",", defaultValue.value()), location));
-			}
-			else if (!BeanUtils.isSimpleProperty(parameter.getType()) && isApplicationType(parameter.getType())) {
-				introspectConstructor(parameter.getType(), name, location, depth + 1);
-			}
-		}
-	}
+    private static @Nullable Object instantiate(Class<?> type)
+    {
+        if (type.isInterface() || Modifier.isAbstract(type.getModifiers()))
+        {
+            return null;
+        }
+        try
+        {
+            Constructor<?> constructor = type.getDeclaredConstructor();
+            return BeanUtils.instantiateClass(constructor);
+        }
+        catch (Exception | LinkageError ex)
+        {
+            return null;
+        }
+    }
 
-	private static @Nullable Object instantiate(Class<?> type) {
-		if (type.isInterface() || Modifier.isAbstract(type.getModifiers())) {
-			return null;
-		}
-		try {
-			Constructor<?> constructor = type.getDeclaredConstructor();
-			return BeanUtils.instantiateClass(constructor);
-		}
-		catch (Exception | LinkageError ex) {
-			return null;
-		}
-	}
+    private static boolean isLeaf(Object value)
+    {
+        Class<?> type = value.getClass();
+        return BeanUtils.isSimpleProperty(type) || value instanceof Collection || value.getClass().isArray()
+                || value instanceof Map || type.isEnum() || type.getName().startsWith("java.")
+                || type.getName().startsWith("org.springframework.util.unit.")
+                || type.getName().startsWith("org.springframework.http.");
+    }
 
-	private static boolean isLeaf(Object value) {
-		Class<?> type = value.getClass();
-		return BeanUtils.isSimpleProperty(type) || value instanceof Collection || value.getClass().isArray()
-				|| value instanceof Map || type.isEnum() || type.getName().startsWith("java.")
-				|| type.getName().startsWith("org.springframework.util.unit.")
-				|| type.getName().startsWith("org.springframework.http.");
-	}
+    private static boolean isEmptyContainer(Object value)
+    {
+        if (value instanceof Map<?, ?> map)
+        {
+            return true; // map defaults are not reported per key
+        }
+        if (value instanceof Collection<?> collection)
+        {
+            return collection.isEmpty();
+        }
+        return value.getClass().isArray() && ObjectUtils.isEmpty(ObjectUtils.toObjectArray(value));
+    }
 
-	private static boolean isEmptyContainer(Object value) {
-		if (value instanceof Map<?, ?> map) {
-			return true; // map defaults are not reported per key
-		}
-		if (value instanceof Collection<?> collection) {
-			return collection.isEmpty();
-		}
-		return value.getClass().isArray() && ObjectUtils.isEmpty(ObjectUtils.toObjectArray(value));
-	}
+    private static boolean isApplicationType(Class<?> type)
+    {
+        String name = type.getName();
+        return !type.isPrimitive() && !name.startsWith("java.") && !name.startsWith("javax.")
+                && !name.startsWith("jakarta.") && !ClassUtils.isPrimitiveOrWrapper(type);
+    }
 
-	private static boolean isApplicationType(Class<?> type) {
-		String name = type.getName();
-		return !type.isPrimitive() && !name.startsWith("java.") && !name.startsWith("javax.")
-				&& !name.startsWith("jakarta.") && !ClassUtils.isPrimitiveOrWrapper(type);
-	}
+    private static String join(String prefix, String name)
+    {
+        String joined = (prefix == null || prefix.isEmpty()) ? name : prefix + "." + name;
+        ConfigurationPropertyName canonical = ConfigurationPropertyName.ofIfValid(joined);
+        return (canonical != null) ? canonical.toString() : joined;
+    }
 
-	private static String join(String prefix, String name) {
-		String joined = (prefix == null || prefix.isEmpty()) ? name : prefix + "." + name;
-		ConfigurationPropertyName canonical = ConfigurationPropertyName.ofIfValid(joined);
-		return (canonical != null) ? canonical.toString() : joined;
-	}
+    static String format(@Nullable Object value)
+    {
+        if (value == null)
+        {
+            return "null";
+        }
+        if (value.getClass().isArray())
+        {
+            return java.util.Arrays.stream(ObjectUtils.toObjectArray(value))
+                    .map(String::valueOf)
+                    .collect(Collectors.joining(","));
+        }
+        if (value instanceof Collection<?> collection)
+        {
+            return collection.stream().map(String::valueOf).collect(Collectors.joining(","));
+        }
+        return String.valueOf(value);
+    }
 
-	static String format(@Nullable Object value) {
-		if (value == null) {
-			return "null";
-		}
-		if (value.getClass().isArray()) {
-			return java.util.Arrays.stream(ObjectUtils.toObjectArray(value))
-				.map(String::valueOf)
-				.collect(Collectors.joining(","));
-		}
-		if (value instanceof Collection<?> collection) {
-			return collection.stream().map(String::valueOf).collect(Collectors.joining(","));
-		}
-		return String.valueOf(value);
-	}
+    record CodeDefault(Object value, String source)
+    {
+    }
 
-	record CodeDefault(Object value, String source) {
-	}
-
-	record Deprecation(@Nullable String reason, @Nullable String replacement, String level) {
-	}
-
+    record Deprecation(@Nullable String reason, @Nullable String replacement, String level)
+    {
+    }
 }

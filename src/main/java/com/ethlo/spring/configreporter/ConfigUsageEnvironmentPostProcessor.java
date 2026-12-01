@@ -9,18 +9,20 @@ import org.springframework.core.env.ConfigurableEnvironment;
  * Starts tracking property access as early as possible, right after all config data
  * (application.properties/yml, profiles, imports) has been loaded.
  */
-public class ConfigUsageEnvironmentPostProcessor implements EnvironmentPostProcessor, Ordered {
+public class ConfigUsageEnvironmentPostProcessor implements EnvironmentPostProcessor, Ordered
+{
+    @Override
+    public void postProcessEnvironment(ConfigurableEnvironment environment, SpringApplication application)
+    {
+        if (ConfigReporterProperties.isEnabled(environment))
+        {
+            ConfigUsageTracker.getOrInstall(environment);
+        }
+    }
 
-	@Override
-	public void postProcessEnvironment(ConfigurableEnvironment environment, SpringApplication application) {
-		if (ConfigReporterProperties.isEnabled(environment)) {
-			ConfigUsageTracker.getOrInstall(environment);
-		}
-	}
-
-	@Override
-	public int getOrder() {
-		return Ordered.LOWEST_PRECEDENCE;
-	}
-
+    @Override
+    public int getOrder()
+    {
+        return Ordered.LOWEST_PRECEDENCE;
+    }
 }

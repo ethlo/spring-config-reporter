@@ -10,173 +10,187 @@ import org.springframework.core.env.Environment;
  * Settings for the configuration usage reporter.
  */
 @ConfigurationProperties(prefix = ConfigReporterProperties.PREFIX)
-public class ConfigReporterProperties {
+public class ConfigReporterProperties
+{
+    static final String PREFIX = "config-reporter";
 
-	static final String PREFIX = "config-reporter";
+    /**
+     * Whether property usage tracking and reporting is enabled.
+     */
+    private boolean enabled = true;
 
-	/**
-	 * Whether property usage tracking and reporting is enabled.
-	 */
-	private boolean enabled = true;
+    private final Log log = new Log();
 
-	private final Log log = new Log();
+    /**
+     * How property values are shown in the log and the actuator endpoint.
+     */
+    private ShowValues showValues = ShowValues.MASKED;
 
-	/**
-	 * How property values are shown in the log and the actuator endpoint.
-	 */
-	private ShowValues showValues = ShowValues.MASKED;
+    /**
+     * Extra key fragments (case-insensitive) whose values should be masked, in addition
+     * to password, secret, key, token, credential(s) and vcap_services.
+     */
+    private List<String> additionalKeysToMask = new ArrayList<>();
 
-	/**
-	 * Extra key fragments (case-insensitive) whose values should be masked, in addition
-	 * to password, secret, key, token, credential(s) and vcap_services.
-	 */
-	private List<String> additionalKeysToMask = new ArrayList<>();
+    /**
+     * Whether to list unused entries from system properties and environment variables.
+     * These are usually noise; used ones are always listed.
+     */
+    private boolean includeSystemSources = false;
 
-	/**
-	 * Whether to list unused entries from system properties and environment variables.
-	 * These are usually noise; used ones are always listed.
-	 */
-	private boolean includeSystemSources = false;
+    /**
+     * Property name prefixes that are consumed by Spring Boot while loading config data
+     * (before tracking can start). They are reported as used.
+     */
+    private List<String> assumeUsedPrefixes = new ArrayList<>(List.of("spring.config.", "spring.profiles."));
 
-	/**
-	 * Property name prefixes that are consumed by Spring Boot while loading config data
-	 * (before tracking can start). They are reported as used.
-	 */
-	private List<String> assumeUsedPrefixes = new ArrayList<>(List.of("spring.config.", "spring.profiles."));
+    /**
+     * Property name prefixes to leave out of the report entirely.
+     */
+    private List<String> excludePrefixes = new ArrayList<>();
 
-	/**
-	 * Property name prefixes to leave out of the report entirely.
-	 */
-	private List<String> excludePrefixes = new ArrayList<>();
+    static boolean isEnabled(Environment environment)
+    {
+        return environment.getProperty(PREFIX + ".enabled", Boolean.class, Boolean.TRUE);
+    }
 
-	static boolean isEnabled(Environment environment) {
-		return environment.getProperty(PREFIX + ".enabled", Boolean.class, Boolean.TRUE);
-	}
+    public boolean isEnabled()
+    {
+        return this.enabled;
+    }
 
-	public boolean isEnabled() {
-		return this.enabled;
-	}
+    public void setEnabled(boolean enabled)
+    {
+        this.enabled = enabled;
+    }
 
-	public void setEnabled(boolean enabled) {
-		this.enabled = enabled;
-	}
+    public Log getLog()
+    {
+        return this.log;
+    }
 
-	public Log getLog() {
-		return this.log;
-	}
+    public ShowValues getShowValues()
+    {
+        return this.showValues;
+    }
 
-	public ShowValues getShowValues() {
-		return this.showValues;
-	}
+    public void setShowValues(ShowValues showValues)
+    {
+        this.showValues = showValues;
+    }
 
-	public void setShowValues(ShowValues showValues) {
-		this.showValues = showValues;
-	}
+    public List<String> getAdditionalKeysToMask()
+    {
+        return this.additionalKeysToMask;
+    }
 
-	public List<String> getAdditionalKeysToMask() {
-		return this.additionalKeysToMask;
-	}
+    public void setAdditionalKeysToMask(List<String> additionalKeysToMask)
+    {
+        this.additionalKeysToMask = additionalKeysToMask;
+    }
 
-	public void setAdditionalKeysToMask(List<String> additionalKeysToMask) {
-		this.additionalKeysToMask = additionalKeysToMask;
-	}
+    public boolean isIncludeSystemSources()
+    {
+        return this.includeSystemSources;
+    }
 
-	public boolean isIncludeSystemSources() {
-		return this.includeSystemSources;
-	}
+    public void setIncludeSystemSources(boolean includeSystemSources)
+    {
+        this.includeSystemSources = includeSystemSources;
+    }
 
-	public void setIncludeSystemSources(boolean includeSystemSources) {
-		this.includeSystemSources = includeSystemSources;
-	}
+    public List<String> getAssumeUsedPrefixes()
+    {
+        return this.assumeUsedPrefixes;
+    }
 
-	public List<String> getAssumeUsedPrefixes() {
-		return this.assumeUsedPrefixes;
-	}
+    public void setAssumeUsedPrefixes(List<String> assumeUsedPrefixes)
+    {
+        this.assumeUsedPrefixes = assumeUsedPrefixes;
+    }
 
-	public void setAssumeUsedPrefixes(List<String> assumeUsedPrefixes) {
-		this.assumeUsedPrefixes = assumeUsedPrefixes;
-	}
+    public List<String> getExcludePrefixes()
+    {
+        return this.excludePrefixes;
+    }
 
-	public List<String> getExcludePrefixes() {
-		return this.excludePrefixes;
-	}
+    public void setExcludePrefixes(List<String> excludePrefixes)
+    {
+        this.excludePrefixes = excludePrefixes;
+    }
 
-	public void setExcludePrefixes(List<String> excludePrefixes) {
-		this.excludePrefixes = excludePrefixes;
-	}
+    public static class Log
+    {
+        /**
+         * What to log once the application has started.
+         */
+        private LogMode mode = LogMode.CHANGES;
 
-	public static class Log {
+        /**
+         * Maximum length of a value in the log before it is truncated.
+         */
+        private int maxValueLength = 80;
 
-		/**
-		 * What to log once the application has started.
-		 */
-		private LogMode mode = LogMode.CHANGES;
+        public LogMode getMode()
+        {
+            return this.mode;
+        }
 
-		/**
-		 * Maximum length of a value in the log before it is truncated.
-		 */
-		private int maxValueLength = 80;
+        public void setMode(LogMode mode)
+        {
+            this.mode = mode;
+        }
 
-		public LogMode getMode() {
-			return this.mode;
-		}
+        public int getMaxValueLength()
+        {
+            return this.maxValueLength;
+        }
 
-		public void setMode(LogMode mode) {
-			this.mode = mode;
-		}
+        public void setMaxValueLength(int maxValueLength)
+        {
+            this.maxValueLength = maxValueLength;
+        }
+    }
 
-		public int getMaxValueLength() {
-			return this.maxValueLength;
-		}
+    public enum LogMode
+    {
+        /**
+         * Log nothing.
+         */
+        OFF,
 
-		public void setMaxValueLength(int maxValueLength) {
-			this.maxValueLength = maxValueLength;
-		}
+        /**
+         * Log a one-line summary.
+         */
+        SUMMARY,
 
-	}
+        /**
+         * Log the summary plus unused properties, properties that differ from a default,
+         * properties set to their default value, and deprecated properties.
+         */
+        CHANGES,
 
-	public enum LogMode {
+        /**
+         * Log every property.
+         */
+        FULL
+    }
 
-		/**
-		 * Log nothing.
-		 */
-		OFF,
+    public enum ShowValues
+    {
+        /**
+         * Never show values.
+         */
+        NEVER,
 
-		/**
-		 * Log a one-line summary.
-		 */
-		SUMMARY,
+        /**
+         * Show values, but mask those whose key looks sensitive.
+         */
+        MASKED,
 
-		/**
-		 * Log the summary plus unused properties, properties that differ from a default,
-		 * properties set to their default value, and deprecated properties.
-		 */
-		CHANGES,
-
-		/**
-		 * Log every property.
-		 */
-		FULL
-
-	}
-
-	public enum ShowValues {
-
-		/**
-		 * Never show values.
-		 */
-		NEVER,
-
-		/**
-		 * Show values, but mask those whose key looks sensitive.
-		 */
-		MASKED,
-
-		/**
-		 * Always show values. Use with care.
-		 */
-		ALWAYS
-
-	}
-
+        /**
+         * Always show values. Use with care.
+         */
+        ALWAYS
+    }
 }

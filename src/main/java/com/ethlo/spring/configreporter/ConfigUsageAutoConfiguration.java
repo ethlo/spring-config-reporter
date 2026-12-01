@@ -18,47 +18,51 @@ import org.springframework.core.env.ConfigurableEnvironment;
 @AutoConfiguration
 @ConditionalOnBooleanProperty(name = "config-reporter.enabled", matchIfMissing = true)
 @EnableConfigurationProperties(ConfigReporterProperties.class)
-public class ConfigUsageAutoConfiguration {
+public class ConfigUsageAutoConfiguration
+{
+    @Bean
+    static ConfigUsageTracker configUsageTracker(ConfigurableEnvironment environment)
+    {
+        return ConfigUsageTracker.getOrInstall(environment);
+    }
 
-	@Bean
-	static ConfigUsageTracker configUsageTracker(ConfigurableEnvironment environment) {
-		return ConfigUsageTracker.getOrInstall(environment);
-	}
+    @Bean
+    static ConfigUsageBeanPostProcessor configUsageBeanPostProcessor(ConfigurableEnvironment environment)
+    {
+        return new ConfigUsageBeanPostProcessor(ConfigUsageTracker.getOrInstall(environment));
+    }
 
-	@Bean
-	static ConfigUsageBeanPostProcessor configUsageBeanPostProcessor(ConfigurableEnvironment environment) {
-		return new ConfigUsageBeanPostProcessor(ConfigUsageTracker.getOrInstall(environment));
-	}
+    @Bean
+    TrackingBindHandlerAdvisor configUsageBindHandlerAdvisor(ConfigUsageTracker tracker)
+    {
+        return new TrackingBindHandlerAdvisor(tracker);
+    }
 
-	@Bean
-	TrackingBindHandlerAdvisor configUsageBindHandlerAdvisor(ConfigUsageTracker tracker) {
-		return new TrackingBindHandlerAdvisor(tracker);
-	}
+    @Bean
+    @ConditionalOnMissingBean
+    ConfigUsageReporter configUsageReporter(ConfigurableEnvironment environment, ConfigUsageTracker tracker,
+            ConfigUsageBeanPostProcessor beanPostProcessor, ConfigReporterProperties properties)
+    {
+        return new ConfigUsageReporter(environment, tracker, beanPostProcessor, properties);
+    }
 
-	@Bean
-	@ConditionalOnMissingBean
-	ConfigUsageReporter configUsageReporter(ConfigurableEnvironment environment, ConfigUsageTracker tracker,
-			ConfigUsageBeanPostProcessor beanPostProcessor, ConfigReporterProperties properties) {
-		return new ConfigUsageReporter(environment, tracker, beanPostProcessor, properties);
-	}
+    @Bean
+    ConfigUsageStartupLogger configUsageStartupLogger(ConfigUsageReporter reporter, ConfigUsageTracker tracker,
+            ConfigReporterProperties properties)
+    {
+        return new ConfigUsageStartupLogger(reporter, tracker, properties);
+    }
 
-	@Bean
-	ConfigUsageStartupLogger configUsageStartupLogger(ConfigUsageReporter reporter, ConfigUsageTracker tracker,
-			ConfigReporterProperties properties) {
-		return new ConfigUsageStartupLogger(reporter, tracker, properties);
-	}
-
-	@Configuration(proxyBeanMethods = false)
-	@ConditionalOnClass(Endpoint.class)
-	@ConditionalOnAvailableEndpoint(ConfigUsageEndpoint.class)
-	static class EndpointConfiguration {
-
-		@Bean
-		@ConditionalOnMissingBean
-		ConfigUsageEndpoint configUsageEndpoint(ConfigUsageReporter reporter) {
-			return new ConfigUsageEndpoint(reporter);
-		}
-
-	}
-
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass(Endpoint.class)
+    @ConditionalOnAvailableEndpoint(ConfigUsageEndpoint.class)
+    static class EndpointConfiguration
+    {
+        @Bean
+        @ConditionalOnMissingBean
+        ConfigUsageEndpoint configUsageEndpoint(ConfigUsageReporter reporter)
+        {
+            return new ConfigUsageEndpoint(reporter);
+        }
+    }
 }

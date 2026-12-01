@@ -10,18 +10,22 @@ import org.springframework.core.Ordered;
  * configuration property source.
  */
 public class ConfigUsageContextInitializer
-		implements ApplicationContextInitializer<ConfigurableApplicationContext>, Ordered {
+        implements
+            ApplicationContextInitializer<ConfigurableApplicationContext>,
+            Ordered
+{
+    @Override
+    public void initialize(ConfigurableApplicationContext context)
+    {
+        if (ConfigReporterProperties.isEnabled(context.getEnvironment()))
+        {
+            ConfigUsageTracker.getOrInstall(context.getEnvironment());
+        }
+    }
 
-	@Override
-	public void initialize(ConfigurableApplicationContext context) {
-		if (ConfigReporterProperties.isEnabled(context.getEnvironment())) {
-			ConfigUsageTracker.getOrInstall(context.getEnvironment());
-		}
-	}
-
-	@Override
-	public int getOrder() {
-		return Ordered.HIGHEST_PRECEDENCE;
-	}
-
+    @Override
+    public int getOrder()
+    {
+        return Ordered.HIGHEST_PRECEDENCE;
+    }
 }

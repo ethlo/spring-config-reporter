@@ -27,93 +27,112 @@ import org.springframework.util.ReflectionUtils;
  * {@code @ConfigurationProperties} classes in use, and the property references and
  * defaults in {@code @Value("${key:default}")} expressions.
  */
-class ConfigUsageBeanPostProcessor implements BeanPostProcessor, ApplicationContextAware, Ordered {
+class ConfigUsageBeanPostProcessor implements BeanPostProcessor, ApplicationContextAware, Ordered
+{
+    private final ConfigUsageTracker tracker;
 
-	private final ConfigUsageTracker tracker;
+    private final Set<Class<?>> scanned = ConcurrentHashMap.newKeySet();
 
-	private final Set<Class<?>> scanned = ConcurrentHashMap.newKeySet();
+    private final Map<Class<?>, PropertiesClass> propertiesClasses = new ConcurrentHashMap<>();
 
-	private final Map<Class<?>, PropertiesClass> propertiesClasses = new ConcurrentHashMap<>();
+    private @Nullable ApplicationContext applicationContext;
 
-	private @Nullable ApplicationContext applicationContext;
+    ConfigUsageBeanPostProcessor(ConfigUsageTracker tracker)
+    {
+        this.tracker = tracker;
+    }
 
-	ConfigUsageBeanPostProcessor(ConfigUsageTracker tracker) {
-		this.tracker = tracker;
-	}
+    @Override
+    public void setApplicationContext(ApplicationContext applicationContext) throws BeansException
+    {
+        this.applicationContext = applicationContext;
+    }
 
-	@Override
-	public void setApplicationContext(ApplicationContext applicationContext) throws BeansException {
-		this.applicationContext = applicationContext;
-	}
+    @Override
+    public Object postProcessBeforeInitialization(Object bean, String beanName) throws BeansException
+    {
+        Class<?> type = ClassUtils.getUserClass(bean);
+        if (this.scanned.add(type))
+        {
+            try
+            {
+                scanValueAnnotations(type);
+            }
+            catch (RuntimeException | LinkageError ex)
+            {
+                // Best effort only
+            }
+        }
+        if (this.applicationContext != null)
+        {
+            try
+            {
+                ConfigurationPropertiesBean propertiesBean = ConfigurationPropertiesBean.get(this.applicationContext,
+                        bean, beanName);
+                if (propertiesBean != null)
+                {
+                    Class<?> propertiesType = propertiesBean.asBindTarget().getType().resolve();
+                    String prefix = propertiesBean.getAnnotation().prefix();
+                    if (propertiesType != null)
+                    {
+                        this.propertiesClasses.putIfAbsent(propertiesType, new PropertiesClass(propertiesType, prefix,
+                                propertiesBean.asBindTarget().getBindMethod()));
+                    }
+                }
+            }
+            catch (RuntimeException ex)
+            {
+                // Best effort only
+            }
+        }
+        return bean;
+    }
 
-	@Override
-	public Object postProcessBeforeInitialization(Object bean, String beanName) throws BeansException {
-		Class<?> type = ClassUtils.getUserClass(bean);
-		if (this.scanned.add(type)) {
-			try {
-				scanValueAnnotations(type);
-			}
-			catch (RuntimeException | LinkageError ex) {
-				// Best effort only
-			}
-		}
-		if (this.applicationContext != null) {
-			try {
-				ConfigurationPropertiesBean propertiesBean = ConfigurationPropertiesBean.get(this.applicationContext,
-						bean, beanName);
-				if (propertiesBean != null) {
-					Class<?> propertiesType = propertiesBean.asBindTarget().getType().resolve();
-					String prefix = propertiesBean.getAnnotation().prefix();
-					if (propertiesType != null) {
-						this.propertiesClasses.putIfAbsent(propertiesType, new PropertiesClass(propertiesType, prefix,
-								propertiesBean.asBindTarget().getBindMethod()));
-					}
-				}
-			}
-			catch (RuntimeException ex) {
-				// Best effort only
-			}
-		}
-		return bean;
-	}
+    Map<Class<?>, PropertiesClass> getPropertiesClasses()
+    {
+        return this.propertiesClasses;
+    }
 
-	Map<Class<?>, PropertiesClass> getPropertiesClasses() {
-		return this.propertiesClasses;
-	}
+    private void scanValueAnnotations(Class<?> type)
+    {
+        if (type.getName().startsWith("org.springframework.") || type.getName().startsWith("java."))
+        {
+            return;
+        }
+        ReflectionUtils.doWithFields(type,
+                (field) -> register(field, type.getName() + "." + field.getName()));
+        ReflectionUtils.doWithMethods(type,
+                (method) -> register(method, type.getName() + "." + method.getName() + "()"));
+        for (Constructor<?> constructor : type.getDeclaredConstructors())
+        {
+            for (Parameter parameter : constructor.getParameters())
+            {
+                register(parameter, type.getName() + "(" + parameter.getName() + ")");
+            }
+        }
+    }
 
-	private void scanValueAnnotations(Class<?> type) {
-		if (type.getName().startsWith("org.springframework.") || type.getName().startsWith("java.")) {
-			return;
-		}
-		ReflectionUtils.doWithFields(type,
-				(field) -> register(field, type.getName() + "." + field.getName()));
-		ReflectionUtils.doWithMethods(type,
-				(method) -> register(method, type.getName() + "." + method.getName() + "()"));
-		for (Constructor<?> constructor : type.getDeclaredConstructors()) {
-			for (Parameter parameter : constructor.getParameters()) {
-				register(parameter, type.getName() + "(" + parameter.getName() + ")");
-			}
-		}
-	}
+    private void register(AnnotatedElement element, String location)
+    {
+        Value value = AnnotatedElementUtils.findMergedAnnotation(element, Value.class);
+        if (value == null)
+        {
+            return;
+        }
+        PlaceholderParser.parse(value.value(), (key, defaultValue) -> {
+            ConfigurationPropertyName name = ConfigurationPropertyName.ofIfValid(key);
+            String canonical = (name != null) ? name.toString() : key;
+            this.tracker.registerValueReference(canonical, "@Value " + location, defaultValue);
+        });
+    }
 
-	private void register(AnnotatedElement element, String location) {
-		Value value = AnnotatedElementUtils.findMergedAnnotation(element, Value.class);
-		if (value == null) {
-			return;
-		}
-		PlaceholderParser.parse(value.value(), (key, defaultValue) -> {
-			ConfigurationPropertyName name = ConfigurationPropertyName.ofIfValid(key);
-			String canonical = (name != null) ? name.toString() : key;
-			this.tracker.registerValueReference(canonical, "@Value " + location, defaultValue);
-		});
-	}
+    @Override
+    public int getOrder()
+    {
+        return Ordered.LOWEST_PRECEDENCE;
+    }
 
-	@Override
-	public int getOrder() {
-		return Ordered.LOWEST_PRECEDENCE;
-	}
-
-	record PropertiesClass(Class<?> type, String prefix, @Nullable BindMethod bindMethod) {
-	}
-
+    record PropertiesClass(Class<?> type, String prefix, @Nullable BindMethod bindMethod)
+    {
+    }
 }

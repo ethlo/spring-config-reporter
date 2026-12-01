@@ -11,16 +11,17 @@ import com.ethlo.spring.configreporter.app.TestApplication;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-class DisabledTests {
-
-	@Test
-	void canBeDisabled() {
-		try (ConfigurableApplicationContext context = new SpringApplicationBuilder(TestApplication.class)
-			.web(WebApplicationType.NONE)
-			.run("--config-reporter.enabled=false")) {
-			assertThat(context.getBeansOfType(ConfigUsageReporter.class)).isEmpty();
-			assertThat(TrackingConfigurationPropertySources.isInstalled(context.getEnvironment())).isFalse();
-		}
-	}
-
+class DisabledTests
+{
+    @Test
+    void canBeDisabled()
+    {
+        try (ConfigurableApplicationContext context = new SpringApplicationBuilder(TestApplication.class)
+                .web(WebApplicationType.NONE)
+                .run("--config-reporter.enabled=false"))
+        {
+            assertThat(context.getBeansOfType(ConfigUsageReporter.class)).isEmpty();
+            assertThat(TrackingConfigurationPropertySources.isInstalled(context.getEnvironment())).isFalse();
+        }
+    }
 }

@@ -24,179 +24,201 @@ import org.springframework.util.ConcurrentReferenceHashMap;
  * <p>
  * Internal API of spring-config-reporter. Not meant to be used directly.
  */
-public final class TrackingConfigurationPropertySources {
+public final class TrackingConfigurationPropertySources
+{
+    private static final String ATTACHED_PROPERTY_SOURCE_NAME = "configurationProperties";
 
-	private static final String ATTACHED_PROPERTY_SOURCE_NAME = "configurationProperties";
+    private TrackingConfigurationPropertySources()
+    {
+    }
 
-	private TrackingConfigurationPropertySources() {
-	}
+    /**
+     * Install the tracking source into the environment, if not already installed.
+     * @param environment the environment
+     * @param listener receives every property that was found by a lookup
+     * @return {@code true} if a new tracking source was installed
+     */
+    public static boolean install(ConfigurableEnvironment environment, Consumer<ConfigurationProperty> listener)
+    {
+        MutablePropertySources sources = environment.getPropertySources();
+        PropertySource<?> attached = sources.get(ATTACHED_PROPERTY_SOURCE_NAME);
+        if (attached instanceof ConfigurationPropertySourcesPropertySource
+                && attached.getSource() instanceof TrackingSources tracking && tracking.isUsingSources(sources)
+                && tracking.listener == listener)
+        {
+            return false;
+        }
+        ConfigurationPropertySourcesPropertySource replacement = new ConfigurationPropertySourcesPropertySource(
+                ATTACHED_PROPERTY_SOURCE_NAME, new TrackingSources(sources, listener));
+        sources.remove(ATTACHED_PROPERTY_SOURCE_NAME);
+        sources.addFirst(replacement);
+        return true;
+    }
 
-	/**
-	 * Install the tracking source into the environment, if not already installed.
-	 * @param environment the environment
-	 * @param listener receives every property that was found by a lookup
-	 * @return {@code true} if a new tracking source was installed
-	 */
-	public static boolean install(ConfigurableEnvironment environment, Consumer<ConfigurationProperty> listener) {
-		MutablePropertySources sources = environment.getPropertySources();
-		PropertySource<?> attached = sources.get(ATTACHED_PROPERTY_SOURCE_NAME);
-		if (attached instanceof ConfigurationPropertySourcesPropertySource
-				&& attached.getSource() instanceof TrackingSources tracking && tracking.isUsingSources(sources)
-				&& tracking.listener == listener) {
-			return false;
-		}
-		ConfigurationPropertySourcesPropertySource replacement = new ConfigurationPropertySourcesPropertySource(
-				ATTACHED_PROPERTY_SOURCE_NAME, new TrackingSources(sources, listener));
-		sources.remove(ATTACHED_PROPERTY_SOURCE_NAME);
-		sources.addFirst(replacement);
-		return true;
-	}
+    /**
+     * Whether the environment currently has a tracking source attached.
+     * @param environment the environment
+     * @return {@code true} if tracking is active
+     */
+    public static boolean isInstalled(ConfigurableEnvironment environment)
+    {
+        PropertySource<?> attached = environment.getPropertySources().get(ATTACHED_PROPERTY_SOURCE_NAME);
+        return attached != null && attached.getSource() instanceof TrackingSources;
+    }
 
-	/**
-	 * Whether the environment currently has a tracking source attached.
-	 * @param environment the environment
-	 * @return {@code true} if tracking is active
-	 */
-	public static boolean isInstalled(ConfigurableEnvironment environment) {
-		PropertySource<?> attached = environment.getPropertySources().get(ATTACHED_PROPERTY_SOURCE_NAME);
-		return attached != null && attached.getSource() instanceof TrackingSources;
-	}
+    static final class TrackingSources extends SpringConfigurationPropertySources
+    {
+        private final Consumer<ConfigurationProperty> listener;
 
-	static final class TrackingSources extends SpringConfigurationPropertySources {
+        private final Map<ConfigurationPropertySource, ConfigurationPropertySource> decorators = new ConcurrentReferenceHashMap<>(
+                16, ConcurrentReferenceHashMap.ReferenceType.WEAK);
 
-		private final Consumer<ConfigurationProperty> listener;
+        TrackingSources(Iterable<PropertySource<?>> sources, Consumer<ConfigurationProperty> listener)
+        {
+            super(sources);
+            this.listener = listener;
+        }
 
-		private final Map<ConfigurationPropertySource, ConfigurationPropertySource> decorators = new ConcurrentReferenceHashMap<>(
-				16, ConcurrentReferenceHashMap.ReferenceType.WEAK);
+        @Override
+        public Iterator<ConfigurationPropertySource> iterator()
+        {
+            Iterator<ConfigurationPropertySource> delegate = super.iterator();
+            return new Iterator<>()
+            {
+                @Override
+                public boolean hasNext()
+                {
+                    return delegate.hasNext();
+                }
 
-		TrackingSources(Iterable<PropertySource<?>> sources, Consumer<ConfigurationProperty> listener) {
-			super(sources);
-			this.listener = listener;
-		}
+                @Override
+                public ConfigurationPropertySource next()
+                {
+                    return decorate(delegate.next());
+                }
 
-		@Override
-		public Iterator<ConfigurationPropertySource> iterator() {
-			Iterator<ConfigurationPropertySource> delegate = super.iterator();
-			return new Iterator<>() {
+            };
+        }
 
-				@Override
-				public boolean hasNext() {
-					return delegate.hasNext();
-				}
+        private ConfigurationPropertySource decorate(ConfigurationPropertySource source)
+        {
+            return this.decorators.computeIfAbsent(source,
+                    (s) -> (s instanceof IterableConfigurationPropertySource iterable)
+                            ? new TrackingIterableSource(iterable, this.listener)
+                            : new TrackingSource(s, this.listener));
+        }
+    }
 
-				@Override
-				public ConfigurationPropertySource next() {
-					return decorate(delegate.next());
-				}
+    static class TrackingSource implements ConfigurationPropertySource, CachingConfigurationPropertySource
+    {
+        private final ConfigurationPropertySource delegate;
 
-			};
-		}
+        private final Consumer<ConfigurationProperty> listener;
 
-		private ConfigurationPropertySource decorate(ConfigurationPropertySource source) {
-			return this.decorators.computeIfAbsent(source,
-					(s) -> (s instanceof IterableConfigurationPropertySource iterable)
-							? new TrackingIterableSource(iterable, this.listener)
-							: new TrackingSource(s, this.listener));
-		}
+        TrackingSource(ConfigurationPropertySource delegate, Consumer<ConfigurationProperty> listener)
+        {
+            this.delegate = delegate;
+            this.listener = listener;
+        }
 
-	}
+        @Override
+        public @Nullable ConfigurationProperty getConfigurationProperty(ConfigurationPropertyName name)
+        {
+            ConfigurationProperty property = this.delegate.getConfigurationProperty(name);
+            if (property != null)
+            {
+                try
+                {
+                    this.listener.accept(property);
+                }
+                catch (RuntimeException ex)
+                {
+                    // Never let reporting break property resolution
+                }
+            }
+            return property;
+        }
 
-	static class TrackingSource implements ConfigurationPropertySource, CachingConfigurationPropertySource {
+        @Override
+        public ConfigurationPropertyState containsDescendantOf(ConfigurationPropertyName name)
+        {
+            return this.delegate.containsDescendantOf(name);
+        }
 
-		private final ConfigurationPropertySource delegate;
+        @Override
+        public @Nullable Object getUnderlyingSource()
+        {
+            return this.delegate.getUnderlyingSource();
+        }
 
-		private final Consumer<ConfigurationProperty> listener;
+        @Override
+        public ConfigurationPropertyCaching getCaching()
+        {
+            ConfigurationPropertyCaching caching = CachingConfigurationPropertySource.find(this.delegate);
+            return (caching != null) ? caching : NoOpCaching.INSTANCE;
+        }
 
-		TrackingSource(ConfigurationPropertySource delegate, Consumer<ConfigurationProperty> listener) {
-			this.delegate = delegate;
-			this.listener = listener;
-		}
+        ConfigurationPropertySource getDelegate()
+        {
+            return this.delegate;
+        }
 
-		@Override
-		public @Nullable ConfigurationProperty getConfigurationProperty(ConfigurationPropertyName name) {
-			ConfigurationProperty property = this.delegate.getConfigurationProperty(name);
-			if (property != null) {
-				try {
-					this.listener.accept(property);
-				}
-				catch (RuntimeException ex) {
-					// Never let reporting break property resolution
-				}
-			}
-			return property;
-		}
+        @Override
+        public String toString()
+        {
+            return this.delegate.toString();
+        }
+    }
 
-		@Override
-		public ConfigurationPropertyState containsDescendantOf(ConfigurationPropertyName name) {
-			return this.delegate.containsDescendantOf(name);
-		}
+    static final class TrackingIterableSource extends TrackingSource implements IterableConfigurationPropertySource
+    {
+        TrackingIterableSource(IterableConfigurationPropertySource delegate, Consumer<ConfigurationProperty> listener)
+        {
+            super(delegate, listener);
+        }
 
-		@Override
-		public @Nullable Object getUnderlyingSource() {
-			return this.delegate.getUnderlyingSource();
-		}
+        @Override
+        public Stream<ConfigurationPropertyName> stream()
+        {
+            return ((IterableConfigurationPropertySource) getDelegate()).stream();
+        }
 
-		@Override
-		public ConfigurationPropertyCaching getCaching() {
-			ConfigurationPropertyCaching caching = CachingConfigurationPropertySource.find(this.delegate);
-			return (caching != null) ? caching : NoOpCaching.INSTANCE;
-		}
+        @Override
+        public ConfigurationPropertyState containsDescendantOf(ConfigurationPropertyName name)
+        {
+            return getDelegate().containsDescendantOf(name);
+        }
+    }
 
-		ConfigurationPropertySource getDelegate() {
-			return this.delegate;
-		}
+    private static final class NoOpCaching implements ConfigurationPropertyCaching
+    {
+        static final NoOpCaching INSTANCE = new NoOpCaching();
 
-		@Override
-		public String toString() {
-			return this.delegate.toString();
-		}
+        @Override
+        public void enable()
+        {
+        }
 
-	}
+        @Override
+        public void disable()
+        {
+        }
 
-	static final class TrackingIterableSource extends TrackingSource implements IterableConfigurationPropertySource {
+        @Override
+        public void setTimeToLive(java.time.Duration timeToLive)
+        {
+        }
 
-		TrackingIterableSource(IterableConfigurationPropertySource delegate, Consumer<ConfigurationProperty> listener) {
-			super(delegate, listener);
-		}
+        @Override
+        public void clear()
+        {
+        }
 
-		@Override
-		public Stream<ConfigurationPropertyName> stream() {
-			return ((IterableConfigurationPropertySource) getDelegate()).stream();
-		}
-
-		@Override
-		public ConfigurationPropertyState containsDescendantOf(ConfigurationPropertyName name) {
-			return getDelegate().containsDescendantOf(name);
-		}
-
-	}
-
-	private static final class NoOpCaching implements ConfigurationPropertyCaching {
-
-		static final NoOpCaching INSTANCE = new NoOpCaching();
-
-		@Override
-		public void enable() {
-		}
-
-		@Override
-		public void disable() {
-		}
-
-		@Override
-		public void setTimeToLive(java.time.Duration timeToLive) {
-		}
-
-		@Override
-		public void clear() {
-		}
-
-		@Override
-		public CacheOverride override() {
-			return () -> {
-			};
-		}
-
-	}
-
+        @Override
+        public CacheOverride override()
+        {
+            return () -> {
+            };
+        }
+    }
 }

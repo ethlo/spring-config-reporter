@@ -25,138 +25,156 @@ import org.springframework.core.env.PropertySource;
  * environment itself as an empty marker property source so it survives environment
  * conversion during startup.
  */
-public final class ConfigUsageTracker implements Consumer<ConfigurationProperty> {
+public final class ConfigUsageTracker implements Consumer<ConfigurationProperty>
+{
+    static final String MARKER_SOURCE_NAME = "configUsageTracker";
 
-	static final String MARKER_SOURCE_NAME = "configUsageTracker";
+    private final Map<String, Access> accesses = new ConcurrentHashMap<>();
 
-	private final Map<String, Access> accesses = new ConcurrentHashMap<>();
+    private final Map<String, Set<String>> valueReferences = new ConcurrentHashMap<>();
 
-	private final Map<String, Set<String>> valueReferences = new ConcurrentHashMap<>();
+    private final Map<String, String> valueDefaults = new ConcurrentHashMap<>();
 
-	private final Map<String, String> valueDefaults = new ConcurrentHashMap<>();
+    private final ThreadLocal<Boolean> suppressed = ThreadLocal.withInitial(() -> Boolean.FALSE);
 
-	private final ThreadLocal<Boolean> suppressed = ThreadLocal.withInitial(() -> Boolean.FALSE);
+    private volatile @Nullable Instant startupCompleted;
 
-	private volatile @Nullable Instant startupCompleted;
+    ConfigUsageTracker()
+    {
+    }
 
-	ConfigUsageTracker() {
-	}
+    /**
+     * Return the tracker for the environment, creating and installing one if needed.
+     * @param environment the environment
+     * @return the tracker
+     */
+    public static ConfigUsageTracker getOrInstall(ConfigurableEnvironment environment)
+    {
+        ConfigUsageTracker tracker = find(environment);
+        if (tracker == null)
+        {
+            tracker = new ConfigUsageTracker();
+            environment.getPropertySources().addLast(new MarkerPropertySource(tracker));
+        }
+        TrackingConfigurationPropertySources.install(environment, tracker);
+        return tracker;
+    }
 
-	/**
-	 * Return the tracker for the environment, creating and installing one if needed.
-	 * @param environment the environment
-	 * @return the tracker
-	 */
-	public static ConfigUsageTracker getOrInstall(ConfigurableEnvironment environment) {
-		ConfigUsageTracker tracker = find(environment);
-		if (tracker == null) {
-			tracker = new ConfigUsageTracker();
-			environment.getPropertySources().addLast(new MarkerPropertySource(tracker));
-		}
-		TrackingConfigurationPropertySources.install(environment, tracker);
-		return tracker;
-	}
+    static @Nullable ConfigUsageTracker find(ConfigurableEnvironment environment)
+    {
+        PropertySource<?> marker = environment.getPropertySources().get(MARKER_SOURCE_NAME);
+        return (marker != null && marker.getSource() instanceof ConfigUsageTracker tracker) ? tracker : null;
+    }
 
-	static @Nullable ConfigUsageTracker find(ConfigurableEnvironment environment) {
-		PropertySource<?> marker = environment.getPropertySources().get(MARKER_SOURCE_NAME);
-		return (marker != null && marker.getSource() instanceof ConfigUsageTracker tracker) ? tracker : null;
-	}
+    @Override
+    public void accept(ConfigurationProperty property)
+    {
+        if (this.suppressed.get())
+        {
+            return;
+        }
+        String name = property.getName().toString();
+        Access access = this.accesses.computeIfAbsent(name, (n) -> new Access(this.startupCompleted != null));
+        access.count.incrementAndGet();
+        ConfigurationPropertySource source = property.getSource();
+        Object underlying = (source != null) ? source.getUnderlyingSource() : null;
+        access.sourceName = (underlying instanceof PropertySource<?> ps) ? ps.getName() : String.valueOf(source);
+        Origin origin = property.getOrigin();
+        access.origin = (origin != null) ? origin.toString() : null;
+        access.lastValue = property.getValue();
+    }
 
-	@Override
-	public void accept(ConfigurationProperty property) {
-		if (this.suppressed.get()) {
-			return;
-		}
-		String name = property.getName().toString();
-		Access access = this.accesses.computeIfAbsent(name, (n) -> new Access(this.startupCompleted != null));
-		access.count.incrementAndGet();
-		ConfigurationPropertySource source = property.getSource();
-		Object underlying = (source != null) ? source.getUnderlyingSource() : null;
-		access.sourceName = (underlying instanceof PropertySource<?> ps) ? ps.getName() : String.valueOf(source);
-		Origin origin = property.getOrigin();
-		access.origin = (origin != null) ? origin.toString() : null;
-		access.lastValue = property.getValue();
-	}
+    /**
+     * Run the supplier without recording any property access.
+     * @param <T> result type
+     * @param supplier the code to run
+     * @return the result
+     */
+    public <T> T withoutTracking(Supplier<T> supplier)
+    {
+        Boolean previous = this.suppressed.get();
+        this.suppressed.set(Boolean.TRUE);
+        try
+        {
+            return supplier.get();
+        }
+        finally
+        {
+            this.suppressed.set(previous);
+        }
+    }
 
-	/**
-	 * Run the supplier without recording any property access.
-	 * @param <T> result type
-	 * @param supplier the code to run
-	 * @return the result
-	 */
-	public <T> T withoutTracking(Supplier<T> supplier) {
-		Boolean previous = this.suppressed.get();
-		this.suppressed.set(Boolean.TRUE);
-		try {
-			return supplier.get();
-		}
-		finally {
-			this.suppressed.set(previous);
-		}
-	}
+    void registerValueReference(String name, String location, @Nullable String defaultValue)
+    {
+        this.valueReferences.computeIfAbsent(name, (n) -> Collections.synchronizedSet(new LinkedHashSet<>()))
+                .add(location);
+        if (defaultValue != null)
+        {
+            this.valueDefaults.putIfAbsent(name, defaultValue);
+        }
+    }
 
-	void registerValueReference(String name, String location, @Nullable String defaultValue) {
-		this.valueReferences.computeIfAbsent(name, (n) -> Collections.synchronizedSet(new LinkedHashSet<>()))
-			.add(location);
-		if (defaultValue != null) {
-			this.valueDefaults.putIfAbsent(name, defaultValue);
-		}
-	}
+    void markStartupCompleted()
+    {
+        if (this.startupCompleted == null)
+        {
+            this.startupCompleted = Instant.now();
+        }
+    }
 
-	void markStartupCompleted() {
-		if (this.startupCompleted == null) {
-			this.startupCompleted = Instant.now();
-		}
-	}
+    @Nullable
+    Instant getStartupCompleted()
+    {
+        return this.startupCompleted;
+    }
 
-	@Nullable Instant getStartupCompleted() {
-		return this.startupCompleted;
-	}
+    Map<String, Access> getAccesses()
+    {
+        return Collections.unmodifiableMap(this.accesses);
+    }
 
-	Map<String, Access> getAccesses() {
-		return Collections.unmodifiableMap(this.accesses);
-	}
+    Map<String, Set<String>> getValueReferences()
+    {
+        return Collections.unmodifiableMap(this.valueReferences);
+    }
 
-	Map<String, Set<String>> getValueReferences() {
-		return Collections.unmodifiableMap(this.valueReferences);
-	}
+    Map<String, String> getValueDefaults()
+    {
+        return Collections.unmodifiableMap(this.valueDefaults);
+    }
 
-	Map<String, String> getValueDefaults() {
-		return Collections.unmodifiableMap(this.valueDefaults);
-	}
+    static final class Access
+    {
+        final AtomicLong count = new AtomicLong();
 
-	static final class Access {
+        final boolean firstAccessAfterStartup;
 
-		final AtomicLong count = new AtomicLong();
+        volatile @Nullable String sourceName;
 
-		final boolean firstAccessAfterStartup;
+        volatile @Nullable String origin;
 
-		volatile @Nullable String sourceName;
+        volatile @Nullable Object lastValue;
 
-		volatile @Nullable String origin;
+        Access(boolean firstAccessAfterStartup)
+        {
+            this.firstAccessAfterStartup = firstAccessAfterStartup;
+        }
+    }
 
-		volatile @Nullable Object lastValue;
+    /**
+     * Empty property source used to carry the tracker inside the environment.
+     */
+    static final class MarkerPropertySource extends PropertySource<ConfigUsageTracker>
+    {
+        MarkerPropertySource(ConfigUsageTracker tracker)
+        {
+            super(MARKER_SOURCE_NAME, tracker);
+        }
 
-		Access(boolean firstAccessAfterStartup) {
-			this.firstAccessAfterStartup = firstAccessAfterStartup;
-		}
-
-	}
-
-	/**
-	 * Empty property source used to carry the tracker inside the environment.
-	 */
-	static final class MarkerPropertySource extends PropertySource<ConfigUsageTracker> {
-
-		MarkerPropertySource(ConfigUsageTracker tracker) {
-			super(MARKER_SOURCE_NAME, tracker);
-		}
-
-		@Override
-		public @Nullable Object getProperty(String name) {
-			return null;
-		}
-
-	}
-
+        @Override
+        public @Nullable Object getProperty(String name)
+        {
+            return null;
+        }
+    }
 }

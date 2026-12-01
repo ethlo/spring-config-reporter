@@ -24,157 +24,172 @@ import com.ethlo.spring.configreporter.app.ValueBean;
 import static org.assertj.core.api.Assertions.assertThat;
 
 @ExtendWith(OutputCaptureExtension.class)
-class ConfigUsageReporterIntegrationTests {
+class ConfigUsageReporterIntegrationTests
+{
+    private ConfigurableApplicationContext context;
 
-	private ConfigurableApplicationContext context;
+    private ConfigUsageReport report;
 
-	private ConfigUsageReport report;
+    @BeforeEach
+    void start()
+    {
+        StandardEnvironment environment = new StandardEnvironment();
+        // Simulates an environment variable; the name suffix enables relaxed env binding
+        environment.getPropertySources()
+                .addFirst(new SystemEnvironmentPropertySource("test-systemEnvironment",
+                        Map.of("DEMO_COUNT", "5", "UNRELATED_VARIABLE", "x")));
+        SpringApplication application = new SpringApplication(TestApplication.class);
+        application.setWebApplicationType(WebApplicationType.NONE);
+        application.setEnvironment(environment);
+        this.context = application.run("--demo.name=cli-name", "--config-reporter.log.mode=CHANGES");
+        this.report = this.context.getBean(ConfigUsageReporter.class).generate();
+    }
 
-	@BeforeEach
-	void start() {
-		StandardEnvironment environment = new StandardEnvironment();
-		// Simulates an environment variable; the name suffix enables relaxed env binding
-		environment.getPropertySources()
-			.addFirst(new SystemEnvironmentPropertySource("test-systemEnvironment",
-					Map.of("DEMO_COUNT", "5", "UNRELATED_VARIABLE", "x")));
-		SpringApplication application = new SpringApplication(TestApplication.class);
-		application.setWebApplicationType(WebApplicationType.NONE);
-		application.setEnvironment(environment);
-		this.context = application.run("--demo.name=cli-name", "--config-reporter.log.mode=CHANGES");
-		this.report = this.context.getBean(ConfigUsageReporter.class).generate();
-	}
+    @AfterEach
+    void stop()
+    {
+        this.context.close();
+    }
 
-	@AfterEach
-	void stop() {
-		this.context.close();
-	}
+    @Test
+    void commandLineOverridesClasspathAndCodeDefault()
+    {
+        PropertyReport name = property("demo.name");
+        assertThat(name.value()).isEqualTo("cli-name");
+        assertThat(name.used()).isTrue();
+        assertThat(name.source()).isEqualTo("commandLineArgs");
+        assertThat(name.status()).isEqualTo(DefaultStatus.OVERRIDES_CLASSPATH_DEFAULT);
+        assertThat(name.classpathDefault().value()).isEqualTo("classpath-name");
+        assertThat(name.classpathDefault().source()).contains("application.properties").contains("4:11");
+        assertThat(name.codeDefault().value()).isEqualTo("code-name");
+        assertThat(name.codeDefault().source()).contains("DemoProperties");
+        assertThat(name.shadowed()).singleElement().satisfies((s) -> assertThat(s.value()).isEqualTo("classpath-name"));
+    }
 
-	@Test
-	void commandLineOverridesClasspathAndCodeDefault() {
-		PropertyReport name = property("demo.name");
-		assertThat(name.value()).isEqualTo("cli-name");
-		assertThat(name.used()).isTrue();
-		assertThat(name.source()).isEqualTo("commandLineArgs");
-		assertThat(name.status()).isEqualTo(DefaultStatus.OVERRIDES_CLASSPATH_DEFAULT);
-		assertThat(name.classpathDefault().value()).isEqualTo("classpath-name");
-		assertThat(name.classpathDefault().source()).contains("application.properties").contains("4:11");
-		assertThat(name.codeDefault().value()).isEqualTo("code-name");
-		assertThat(name.codeDefault().source()).contains("DemoProperties");
-		assertThat(name.shadowed()).singleElement().satisfies((s) -> assertThat(s.value()).isEqualTo("classpath-name"));
-	}
+    @Test
+    void environmentVariableIsTrackedThroughRelaxedBinding()
+    {
+        PropertyReport count = property("demo.count");
+        assertThat(count.value()).isEqualTo("5");
+        assertThat(count.used()).isTrue();
+        assertThat(count.source()).isEqualTo("test-systemEnvironment");
+        assertThat(count.origin()).contains("DEMO_COUNT");
+        assertThat(count.status()).isEqualTo(DefaultStatus.OVERRIDES_CLASSPATH_DEFAULT);
+        assertThat(count.codeDefault().value()).isEqualTo("1");
+    }
 
-	@Test
-	void environmentVariableIsTrackedThroughRelaxedBinding() {
-		PropertyReport count = property("demo.count");
-		assertThat(count.value()).isEqualTo("5");
-		assertThat(count.used()).isTrue();
-		assertThat(count.source()).isEqualTo("test-systemEnvironment");
-		assertThat(count.origin()).contains("DEMO_COUNT");
-		assertThat(count.status()).isEqualTo(DefaultStatus.OVERRIDES_CLASSPATH_DEFAULT);
-		assertThat(count.codeDefault().value()).isEqualTo("1");
-	}
+    @Test
+    void unusedEnvironmentVariablesAreHiddenByDefault()
+    {
+        assertThat(this.report.properties()).noneMatch((p) -> p.name().equals("unrelated.variable"));
+    }
 
-	@Test
-	void unusedEnvironmentVariablesAreHiddenByDefault() {
-		assertThat(this.report.properties()).noneMatch((p) -> p.name().equals("unrelated.variable"));
-	}
+    @Test
+    void equivalentNotationCountsAsDefault()
+    {
+        PropertyReport timeout = property("demo.timeout");
+        assertThat(timeout.used()).isTrue();
+        assertThat(timeout.status()).isEqualTo(DefaultStatus.SAME_AS_DEFAULT);
+        assertThat(timeout.codeDefault().value()).isEqualTo("PT30S");
+    }
 
-	@Test
-	void equivalentNotationCountsAsDefault() {
-		PropertyReport timeout = property("demo.timeout");
-		assertThat(timeout.used()).isTrue();
-		assertThat(timeout.status()).isEqualTo(DefaultStatus.SAME_AS_DEFAULT);
-		assertThat(timeout.codeDefault().value()).isEqualTo("PT30S");
-	}
+    @Test
+    void nestedPropertyDiffersFromCodeDefault()
+    {
+        PropertyReport flag = property("demo.nested.flag");
+        assertThat(flag.used()).isTrue();
+        assertThat(flag.status()).isEqualTo(DefaultStatus.DIFFERS_FROM_CODE_DEFAULT);
+        assertThat(flag.codeDefault().value()).isEqualTo("false");
+    }
 
-	@Test
-	void nestedPropertyDiffersFromCodeDefault() {
-		PropertyReport flag = property("demo.nested.flag");
-		assertThat(flag.used()).isTrue();
-		assertThat(flag.status()).isEqualTo(DefaultStatus.DIFFERS_FROM_CODE_DEFAULT);
-		assertThat(flag.codeDefault().value()).isEqualTo("false");
-	}
+    @Test
+    void constructorBoundDefaultValue()
+    {
+        PropertyReport size = property("rec.size");
+        assertThat(size.used()).isTrue();
+        assertThat(size.status()).isEqualTo(DefaultStatus.SAME_AS_DEFAULT);
+        assertThat(property("rec.label").status()).isEqualTo(DefaultStatus.CLASSPATH_ONLY);
+    }
 
-	@Test
-	void constructorBoundDefaultValue() {
-		PropertyReport size = property("rec.size");
-		assertThat(size.used()).isTrue();
-		assertThat(size.status()).isEqualTo(DefaultStatus.SAME_AS_DEFAULT);
-		assertThat(property("rec.label").status()).isEqualTo(DefaultStatus.CLASSPATH_ONLY);
-	}
+    @Test
+    void valueAnnotationUsageAndDefault()
+    {
+        assertThat(this.context.getBean(ValueBean.class).getOther()).isEqualTo("hello");
+        PropertyReport greeting = property("app.greeting");
+        assertThat(greeting.used()).isTrue();
+        assertThat(greeting.status()).isEqualTo(DefaultStatus.SAME_AS_DEFAULT);
+        assertThat(greeting.codeDefault().source()).contains("@Value").contains("ValueBean");
+        assertThat(greeting.referencedBy()).hasSize(2);
+    }
 
-	@Test
-	void valueAnnotationUsageAndDefault() {
-		assertThat(this.context.getBean(ValueBean.class).getOther()).isEqualTo("hello");
-		PropertyReport greeting = property("app.greeting");
-		assertThat(greeting.used()).isTrue();
-		assertThat(greeting.status()).isEqualTo(DefaultStatus.SAME_AS_DEFAULT);
-		assertThat(greeting.codeDefault().source()).contains("@Value").contains("ValueBean");
-		assertThat(greeting.referencedBy()).hasSize(2);
-	}
+    @Test
+    void unusedPropertyIsReported()
+    {
+        PropertyReport typo = property("demo.typo-property");
+        assertThat(typo.used()).isFalse();
+        assertThat(typo.usage()).isEqualTo(Usage.NONE);
+        assertThat(this.report.summary().unused()).isGreaterThanOrEqualTo(3);
+    }
 
-	@Test
-	void unusedPropertyIsReported() {
-		PropertyReport typo = property("demo.typo-property");
-		assertThat(typo.used()).isFalse();
-		assertThat(typo.usage()).isEqualTo(Usage.NONE);
-		assertThat(this.report.summary().unused()).isGreaterThanOrEqualTo(3);
-	}
+    @Test
+    void springBootInternalsReadBeforeContextRefreshAreTracked()
+    {
+        assertThat(property("spring.main.banner-mode").used()).isTrue();
+        PropertyReport startupInfo = property("spring.main.log-startup-info");
+        assertThat(startupInfo.used()).isTrue();
+        assertThat(startupInfo.codeDefault().source()).isEqualTo("spring-configuration-metadata.json");
+        assertThat(startupInfo.status()).isEqualTo(DefaultStatus.DIFFERS_FROM_CODE_DEFAULT);
+        assertThat(property("spring.application.name").used()).isTrue();
+    }
 
-	@Test
-	void springBootInternalsReadBeforeContextRefreshAreTracked() {
-		assertThat(property("spring.main.banner-mode").used()).isTrue();
-		PropertyReport startupInfo = property("spring.main.log-startup-info");
-		assertThat(startupInfo.used()).isTrue();
-		assertThat(startupInfo.codeDefault().source()).isEqualTo("spring-configuration-metadata.json");
-		assertThat(startupInfo.status()).isEqualTo(DefaultStatus.DIFFERS_FROM_CODE_DEFAULT);
-		assertThat(property("spring.application.name").used()).isTrue();
-	}
+    @Test
+    void sensitiveValuesAreMasked()
+    {
+        assertThat(property("demo.password").value()).isEqualTo("******");
+        assertThat(property("demo.url").value()).isEqualTo("https://user:******@example.com/path");
+    }
 
-	@Test
-	void sensitiveValuesAreMasked() {
-		assertThat(property("demo.password").value()).isEqualTo("******");
-		assertThat(property("demo.url").value()).isEqualTo("https://user:******@example.com/path");
-	}
+    @Test
+    void accessAfterStartupIsTracked()
+    {
+        assertThat(property("late.prop").used()).isFalse();
+        assertThat(this.context.getEnvironment().getProperty("late.prop")).isEqualTo("later");
+        ConfigUsageReport later = this.context.getBean(ConfigUsageReporter.class).generate();
+        PropertyReport late = later.properties().stream().filter((p) -> p.name().equals("late.prop")).findFirst()
+                .orElseThrow();
+        assertThat(late.usage()).isEqualTo(Usage.ACCESSED_AFTER_STARTUP);
+    }
 
-	@Test
-	void accessAfterStartupIsTracked() {
-		assertThat(property("late.prop").used()).isFalse();
-		assertThat(this.context.getEnvironment().getProperty("late.prop")).isEqualTo("later");
-		ConfigUsageReport later = this.context.getBean(ConfigUsageReporter.class).generate();
-		PropertyReport late = later.properties().stream().filter((p) -> p.name().equals("late.prop")).findFirst()
-			.orElseThrow();
-		assertThat(late.usage()).isEqualTo(Usage.ACCESSED_AFTER_STARTUP);
-	}
+    @Test
+    void generatingReportDoesNotCountAsUsage()
+    {
+        this.context.getBean(ConfigUsageReporter.class).generate();
+        assertThat(this.context.getBean(ConfigUsageReporter.class).generate().properties().stream()
+                .filter((p) -> p.name().equals("demo.typo-property"))
+                .findFirst()
+                .orElseThrow()
+                .used()).isFalse();
+    }
 
-	@Test
-	void generatingReportDoesNotCountAsUsage() {
-		this.context.getBean(ConfigUsageReporter.class).generate();
-		assertThat(this.context.getBean(ConfigUsageReporter.class).generate().properties().stream()
-			.filter((p) -> p.name().equals("demo.typo-property"))
-			.findFirst()
-			.orElseThrow()
-			.used()).isFalse();
-	}
+    @Test
+    void startupLogContainsReport(CapturedOutput output)
+    {
+        assertThat(output).contains("Configuration usage:")
+                .contains("UNUSED")
+                .contains("demo.typo-property = oops")
+                .contains("DIFFERS FROM DEFAULT")
+                .contains("SAME AS DEFAULT");
+    }
 
-	@Test
-	void startupLogContainsReport(CapturedOutput output) {
-		assertThat(output).contains("Configuration usage:")
-			.contains("UNUSED")
-			.contains("demo.typo-property = oops")
-			.contains("DIFFERS FROM DEFAULT")
-			.contains("SAME AS DEFAULT");
-	}
-
-	private PropertyReport property(String name) {
-		return this.report.properties()
-			.stream()
-			.filter((p) -> p.name().equals(name))
-			.findFirst()
-			.orElseThrow(() -> new AssertionError("No property " + name + " in " + this.report.properties()
-				.stream()
-				.map(PropertyReport::name)
-				.toList()));
-	}
-
+    private PropertyReport property(String name)
+    {
+        return this.report.properties()
+                .stream()
+                .filter((p) -> p.name().equals(name))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("No property " + name + " in " + this.report.properties()
+                        .stream()
+                        .map(PropertyReport::name)
+                        .toList()));
+    }
 }
