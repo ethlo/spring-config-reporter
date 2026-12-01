@@ -10,10 +10,15 @@ import org.springframework.core.Ordered;
  * configuration property source.
  */
 public class ConfigUsageContextInitializer
-        implements
-            ApplicationContextInitializer<ConfigurableApplicationContext>,
-            Ordered
+        implements ApplicationContextInitializer<ConfigurableApplicationContext>, Ordered
 {
+    /**
+     * Create the initializer. Instantiated by Spring Boot through {@code META-INF/spring.factories}.
+     */
+    public ConfigUsageContextInitializer()
+    {
+    }
+
     @Override
     public void initialize(ConfigurableApplicationContext context)
     {

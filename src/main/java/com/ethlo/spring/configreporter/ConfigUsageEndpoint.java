@@ -14,17 +14,33 @@ public class ConfigUsageEndpoint
 {
     private final ConfigUsageReporter reporter;
 
+    /**
+     * Create the endpoint.
+     *
+     * @param reporter the reporter that builds the report
+     */
     public ConfigUsageEndpoint(ConfigUsageReporter reporter)
     {
         this.reporter = reporter;
     }
 
+    /**
+     * Return the full report, reflecting all property access recorded so far.
+     *
+     * @return the report
+     */
     @ReadOperation
     public ConfigUsageReport report()
     {
         return this.reporter.generate();
     }
 
+    /**
+     * Return the report entry for one property.
+     *
+     * @param name the canonical property name, for example {@code server.port}
+     * @return the entry, or {@code null} (HTTP 404) if the property is not in the report
+     */
     @ReadOperation
     public ConfigUsageReport.@Nullable PropertyReport property(@Selector String name)
     {

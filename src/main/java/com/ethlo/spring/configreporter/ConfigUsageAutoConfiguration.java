@@ -20,6 +20,13 @@ import org.springframework.core.env.ConfigurableEnvironment;
 @EnableConfigurationProperties(ConfigReporterProperties.class)
 public class ConfigUsageAutoConfiguration
 {
+    /**
+     * Create the auto-configuration.
+     */
+    public ConfigUsageAutoConfiguration()
+    {
+    }
+
     @Bean
     static ConfigUsageTracker configUsageTracker(ConfigurableEnvironment environment)
     {
