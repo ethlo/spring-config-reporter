@@ -1,0 +1,105 @@
+# spring-config-reporter
+
+Drop-in Spring Boot 4.x library that tells you, for every configuration property your application loads:
+
+* **Is it used?** Whether anything actually read it: `@ConfigurationProperties` binding, `@Value`, `Environment.getProperty(..)`, or Spring Boot itself.
+* **Where does it come from?** The property source and origin (file and line, environment variable name, command-line argument), plus any lower-precedence sources it overrides.
+* **Is it different from the default?** Compared with the value packaged in classpath `application.properties`/`.yml`, and with the default defined in code (field initializers and `@DefaultValue` on `@ConfigurationProperties` classes, `@Value("${key:default}")`, and `spring-configuration-metadata.json`).
+
+No code or annotations needed: add the dependency and it activates through Spring Boot auto-configuration.
+
+## Usage
+
+```xml
+<dependency>
+    <groupId>com.ethlo.spring</groupId>
+    <artifactId>spring-config-reporter</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+</dependency>
+```
+
+### Startup log
+
+When the application is ready, a report is logged at `INFO` (logger `com.ethlo.spring.configreporter.ConfigUsageReporter`). The default mode, `CHANGES`, lists what usually needs attention:
+
+```
+Configuration usage: 17 properties, 11 used, 6 unused, 4 differ from default, 4 set to their default value, 9 without known default, 0 deprecated
+
+UNUSED - loaded but never read (typo, obsolete, or only read later at runtime) (4):
+  demo.typo-property = oops
+      from: class path resource [application.properties] - 8:20
+      used: none
+
+DIFFERS FROM DEFAULT (4):
+  demo.count = 5
+      from: "DEMO_COUNT" from property source "systemEnvironment"
+      used: accessed (1 lookups), overrides classpath default
+      classpath default: 1 (class path resource [application.properties] - 6:12)
+      code default: 1 (@ConfigurationProperties com.example.DemoProperties)
+
+SAME AS DEFAULT - setting is redundant (4):
+  demo.timeout = 30s
+      from: class path resource [application.properties] - 5:14
+      used: accessed (1 lookups), same as default
+      code default: PT30S (@ConfigurationProperties com.example.DemoProperties)
+```
+
+### Actuator endpoint
+
+If Spring Boot Actuator is on the classpath, a `configusage` endpoint gives a live JSON report (including properties first read after startup):
+
+```properties
+management.endpoints.web.exposure.include=configusage
+```
+
+* `GET /actuator/configusage` returns the full report
+* `GET /actuator/configusage/{name}` returns one property, for example `/actuator/configusage/server.port`
+
+The endpoint can expose configuration values, so secure it like the `env` endpoint.
+
+## Configuration
+
+| Property | Default | Description |
+|---|---|---|
+| `config-reporter.enabled` | `true` | Turn tracking and reporting off entirely. |
+| `config-reporter.log.mode` | `CHANGES` | `OFF`, `SUMMARY`, `CHANGES` or `FULL`. |
+| `config-reporter.log.max-value-length` | `80` | Truncate long values in the log. |
+| `config-reporter.show-values` | `MASKED` | `NEVER`, `MASKED` (keys containing password, secret, key, token, credential, vcap_services; and passwords in URIs) or `ALWAYS`. |
+| `config-reporter.additional-keys-to-mask` | | Extra key fragments to mask. |
+| `config-reporter.include-system-sources` | `false` | Also list unused system properties and environment variables. Used ones are always listed. |
+| `config-reporter.assume-used-prefixes` | `spring.config.`, `spring.profiles.` | Keys consumed while Spring Boot loads config data, before tracking starts. Reported as used. |
+| `config-reporter.exclude-prefixes` | | Keys to leave out of the report. |
+
+## Report statuses
+
+| Status | Meaning |
+|---|---|
+| `OVERRIDES_CLASSPATH_DEFAULT` | The value comes from a higher-precedence source (env, command line, external file...) and differs from what is packaged on the classpath. |
+| `DIFFERS_FROM_CODE_DEFAULT` | The value differs from the default defined in code. |
+| `SAME_AS_DEFAULT` | The value equals a known default, so the setting is redundant. Equivalent notations count as equal (`30s` and `PT30S`, `1KB` and `1024B`). |
+| `CLASSPATH_ONLY` | Set only in a classpath file, with no code default to compare with. |
+| `NO_KNOWN_DEFAULT` | No default is known. |
+
+## How it works
+
+* An `EnvironmentPostProcessor` and an `ApplicationContextInitializer` replace the `configurationProperties` source that Spring Boot attaches to the environment with a tracking version. Every `@Value` placeholder, `Environment.getProperty(..)` and `Binder.get(environment)` lookup in a Boot application resolves through that source, so this sees real usage, including relaxed binding of environment variables such as `SERVER_PORT` to `server.port`. Because the types involved are package-private, one small class lives in Spring Boot's `org.springframework.boot.context.properties.source` package.
+* A `ConfigurationPropertiesBindHandlerAdvisor` records properties bound to `@ConfigurationProperties` beans (Boot binds those directly against the property sources).
+* A `BeanPostProcessor` collects `@Value` references and defaults, and the `@ConfigurationProperties` classes in use. Code defaults come from a fresh instance of each JavaBean-style class, or `@DefaultValue` on constructor-bound classes.
+* Reading values for the report itself is never counted as usage.
+
+## Limitations
+
+* Usage in the startup log covers startup only. Properties read lazily (for example on the first request) show as unused there, and as `ACCESSED_AFTER_STARTUP` in the endpoint.
+* Properties read during config data loading (`spring.config.*`, `spring.profiles.*`) are read before tracking can start, so they are assumed used.
+* Lookups with names that are not in canonical form, such as `@Value("${MY_ENV_VAR}")`, bypass the tracked source and are not counted.
+* Code that reads a `PropertySource` directly instead of through the `Environment` is not seen.
+* Defaults of map-typed properties are not compared per key, and indexed list entries (`my.list[0]`) are not compared with a list default.
+* Relies on the classpath (not the module path), as Spring Boot applications normally run.
+
+## Building
+
+```
+mvn verify
+```
+
+Requires Java 17 or later. Built and tested against Spring Boot 4.2.0.
