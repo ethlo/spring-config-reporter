@@ -191,7 +191,10 @@ final class ReportFormatter
     }
 
     private static final Pattern RESOURCE_ORIGIN = Pattern
-            .compile("^(?:class path resource|file|URL) \\[(.+?)\\](?: - (\\d+):\\d+)?$");
+            .compile("^(?:class path resource|file|URL|ServletContext resource) \\[(.+?)\\]"
+                    + "(?: from \\S+)?(?: - (\\d+):\\d+)?$");
+
+    private static final Pattern BRACKETED_RESOURCE = Pattern.compile("\\[([^\\]]+)\\]");
 
     private static final Pattern NAMED_ORIGIN = Pattern
             .compile("^(?:System Environment Property )?\"([^\"]+)\"(?: from property source \"([^\"]+)\")?$");
@@ -239,6 +242,12 @@ final class ReportFormatter
         if (sourceName.equals("commandLineArgs"))
         {
             return (key != null) ? "--" + key : "command line";
+        }
+        // For example: Config resource 'class path resource [application.properties]' via location '...'
+        Matcher resource = BRACKETED_RESOURCE.matcher(sourceName);
+        if (resource.find())
+        {
+            return resource.group(1);
         }
         return sourceName;
     }

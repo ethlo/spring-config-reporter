@@ -292,7 +292,7 @@ public class ConfigUsageReporter
         return sourceName != null && (sourceName.equals(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME)
                 || sourceName.equals(StandardEnvironment.SYSTEM_PROPERTIES_PROPERTY_SOURCE_NAME)
                 || sourceName.endsWith("-" + StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME)
-                || sourceName.equals("applicationInfo"));
+                || sourceName.equals("applicationInfo") || sourceName.equals("server.ports"));
     }
 
     private CodeDefaults getCodeDefaults()
