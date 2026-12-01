@@ -8,6 +8,7 @@ import org.jspecify.annotations.Nullable;
 
 import org.springframework.boot.convert.ApplicationConversionService;
 import org.springframework.core.convert.ConversionService;
+import org.springframework.core.convert.TypeDescriptor;
 import org.springframework.util.ClassUtils;
 
 /**
@@ -34,6 +35,20 @@ final class ValueComparator
      */
     static boolean isEquivalent(@Nullable Object configured, @Nullable Object defaultValue, @Nullable Class<?> type)
     {
+        return isEquivalent(configured, defaultValue, (type != null) ? TypeDescriptor.valueOf(type) : null);
+    }
+
+    /**
+     * Compare a configured value with a default.
+     * @param configured the configured value
+     * @param defaultValue the default value
+     * @param type the target type of the property, with annotations such as {@code @DurationUnit} that affect
+     *        conversion, or {@code null} if unknown
+     * @return {@code true} if the values are equivalent
+     */
+    static boolean isEquivalent(@Nullable Object configured, @Nullable Object defaultValue,
+            @Nullable TypeDescriptor type)
+    {
         if (configured == null || defaultValue == null)
         {
             return configured == defaultValue;
@@ -44,19 +59,25 @@ final class ValueComparator
         {
             return true;
         }
-        Class<?> target = targetType(defaultValue, type);
-        if (target == null || CharSequence.class.isAssignableFrom(target) || target == Object.class)
+        TypeDescriptor target = targetType(defaultValue, type);
+        if (target == null)
         {
             return false;
         }
-        if (target.isArray() || Collection.class.isAssignableFrom(target))
+        Class<?> targetClass = target.getObjectType();
+        if (CharSequence.class.isAssignableFrom(targetClass) || targetClass == Object.class)
+        {
+            return false;
+        }
+        if (targetClass.isArray() || Collection.class.isAssignableFrom(targetClass))
         {
             return split(a).equals(split(b));
         }
         try
         {
-            Object convertedConfigured = CONVERSION.convert(configured, target);
-            Object convertedDefault = CONVERSION.convert(defaultValue, target);
+            Object convertedConfigured = CONVERSION.convert(configured, TypeDescriptor.forObject(configured), target);
+            Object convertedDefault = CONVERSION.convert(defaultValue, TypeDescriptor.forObject(defaultValue),
+                    target);
             return convertedConfigured != null && convertedDefault != null
                     && (convertedConfigured.equals(convertedDefault) || compareEqual(convertedConfigured,
                             convertedDefault));
@@ -67,17 +88,17 @@ final class ValueComparator
         }
     }
 
-    private static @Nullable Class<?> targetType(Object defaultValue, @Nullable Class<?> type)
+    private static @Nullable TypeDescriptor targetType(Object defaultValue, @Nullable TypeDescriptor type)
     {
         if (type != null)
         {
-            return ClassUtils.resolvePrimitiveIfNecessary(type);
+            return type;
         }
         if (defaultValue instanceof String || defaultValue instanceof Collection || defaultValue.getClass().isArray())
         {
             return null;
         }
-        return defaultValue.getClass();
+        return TypeDescriptor.valueOf(ClassUtils.resolvePrimitiveIfNecessary(defaultValue.getClass()));
     }
 
     @SuppressWarnings({ "unchecked", "rawtypes" })

@@ -12,6 +12,7 @@ import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.PropertySource;
 import org.springframework.core.env.StandardEnvironment;
 import org.springframework.core.env.SystemEnvironmentPropertySource;
@@ -49,6 +50,13 @@ class ConfigUsageReporterIntegrationTests
                 return "app.region".equals(name) ? "custom-region" : null;
             }
         });
+        // Test-only overrides; app.database is also set on the classpath as ${app.db}
+        environment.getPropertySources()
+                .addFirst(new MapPropertySource("test-overrides", Map.of("app.db", "test", "app.database", "test")));
+        // What @SpringBootTest adds to inlined test properties
+        environment.getPropertySources()
+                .addFirst(new MapPropertySource("Inlined Test Properties",
+                        Map.of("org.springframework.boot.test.context.SpringBootTestContextBootstrapper", "true")));
         SpringApplication application = new SpringApplication(TestApplication.class);
         application.setWebApplicationType(WebApplicationType.NONE);
         application.setEnvironment(environment);
@@ -145,10 +153,73 @@ class ConfigUsageReporterIntegrationTests
     @Test
     void unusedPropertyIsReported()
     {
+        PropertyReport orphan = property("orphan.setting");
+        assertThat(orphan.used()).isFalse();
+        assertThat(orphan.usage()).isEqualTo(Usage.NONE);
+        assertThat(orphan.note()).isNull();
+        assertThat(this.report.summary().unused()).isGreaterThanOrEqualTo(3);
+    }
+
+    @Test
+    void propertyUnderBoundPrefixWithoutMatchingFieldIsUnbound()
+    {
         PropertyReport typo = property("demo.typo-property");
         assertThat(typo.used()).isFalse();
-        assertThat(typo.usage()).isEqualTo(Usage.NONE);
-        assertThat(this.report.summary().unused()).isGreaterThanOrEqualTo(3);
+        assertThat(typo.usage()).isEqualTo(Usage.UNBOUND);
+        assertThat(typo.note()).contains("@ConfigurationProperties(\"demo\")").contains("DemoProperties");
+        assertThat(property("mail.no-such-setting").note()).contains("MailProperties");
+    }
+
+    @Test
+    void keysWrittenWithoutDashesAreTrackedWhenBound()
+    {
+        PropertyReport host = property("mail.smtphost");
+        assertThat(host.used()).isTrue();
+        assertThat(host.usage()).isEqualTo(Usage.ACCESSED);
+        PropertyReport lifetime = property("mail.maxlifetime");
+        assertThat(lifetime.used()).isTrue();
+        assertThat(lifetime.codeDefault().value()).isEqualTo("1800000");
+        assertThat(lifetime.status()).isEqualTo(DefaultStatus.DIFFERS_FROM_CODE_DEFAULT);
+    }
+
+    @Test
+    void emptyValueBoundToNonTextTypeIsTracked()
+    {
+        PropertyReport address = property("mail.bind-address");
+        assertThat(address.value()).isEmpty();
+        assertThat(address.used()).isTrue();
+    }
+
+    @Test
+    void valueReferenceNotInCanonicalFormCountsAsUsed()
+    {
+        PropertyReport camel = property("app.camelcase");
+        assertThat(camel.used()).isTrue();
+        assertThat(camel.referencedBy()).singleElement().asString().contains("ValueBean.camelCase");
+    }
+
+    @Test
+    void durationUnitAnnotationIsUsedWhenComparing()
+    {
+        PropertyReport ttl = property("rec.ttl");
+        assertThat(ttl.codeDefault().value()).isEqualTo("3600");
+        assertThat(ttl.status()).isEqualTo(DefaultStatus.SAME_AS_DEFAULT);
+    }
+
+    @Test
+    void classpathDefaultWithPlaceholderKeepsRawValue()
+    {
+        PropertyReport database = property("app.database");
+        assertThat(database.value()).isEqualTo("test");
+        assertThat(database.classpathDefault().value()).isEqualTo("test");
+        assertThat(database.classpathDefault().rawValue()).isEqualTo("${app.db}");
+        assertThat(database.status()).isEqualTo(DefaultStatus.SAME_AS_DEFAULT);
+    }
+
+    @Test
+    void springBootTestMarkerIsHidden()
+    {
+        assertThat(this.report.properties()).noneMatch((p) -> p.name().contains("springboottestcontextbootstrapper"));
     }
 
     @Test
@@ -263,9 +334,12 @@ class ConfigUsageReporterIntegrationTests
     @Test
     void startupLogContainsReport(CapturedOutput output)
     {
-        assertThat(output).contains("Config report: 6 unused, 7 differ from default, 7 redundant (23 checked)")
+        assertThat(output)
+                .contains("Config report: 5 unbound, 4 unused, 9 differ from default, 9 redundant (32 checked)")
                 .containsPattern("\\| Status +\\| Property +\\| Value +\\| Default +\\| Source +\\|")
-                .containsPattern("\\| unused +\\| demo\\.typo-property +\\| oops +\\| +\\| application\\.properties:8 +\\|")
+                .containsPattern("\\| unbound +\\| demo\\.typo-property +\\| oops +\\| +\\| application\\.properties:8 +\\|")
+                .containsPattern("\\| unused +\\| orphan\\.setting +\\| x +\\| +\\| application\\.properties:31 +\\|")
+                .containsPattern("\\| redundant +\\| app\\.database +\\| test +\\| \\$\\{app\\.db\\} +\\| test-overrides +\\|")
                 .containsPattern("\\| differs +\\| demo\\.count +\\| 5 +\\| 1 +\\| env DEMO_COUNT +\\|")
                 .containsPattern("\\| differs +\\| demo\\.name +\\| cli-name +\\| classpath-name +\\| --demo\\.name +\\|")
                 .containsPattern("\\| redundant +\\| demo\\.timeout +\\| 30s +\\| 30s +\\| application\\.properties:5 +\\|")

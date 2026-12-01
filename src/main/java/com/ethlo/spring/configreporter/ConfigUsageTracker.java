@@ -13,9 +13,11 @@ import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
 
 import org.springframework.boot.context.properties.source.ConfigurationProperty;
+import org.springframework.boot.context.properties.source.ConfigurationPropertyName;
 import org.springframework.boot.context.properties.source.ConfigurationPropertySource;
 import org.springframework.boot.context.properties.source.TrackingConfigurationPropertySources;
 import org.springframework.boot.origin.Origin;
+import org.springframework.core.convert.TypeDescriptor;
 import org.springframework.core.env.ConfigurableEnvironment;
 import org.springframework.core.env.PropertySource;
 
@@ -29,11 +31,13 @@ public final class ConfigUsageTracker implements Consumer<ConfigurationProperty>
 {
     static final String MARKER_SOURCE_NAME = "configUsageTracker";
 
-    private final Map<String, Access> accesses = new ConcurrentHashMap<>();
+    // Keyed by ConfigurationPropertyName, whose equality ignores case and dashes, so smtpHost, smtp-host and
+    // smtphost are the same property, as they are for the binder
+    private final Map<ConfigurationPropertyName, Access> accesses = new ConcurrentHashMap<>();
 
-    private final Map<String, Set<String>> valueReferences = new ConcurrentHashMap<>();
+    private final Map<ConfigurationPropertyName, Set<String>> valueReferences = new ConcurrentHashMap<>();
 
-    private final Map<String, ValueDefault> valueDefaults = new ConcurrentHashMap<>();
+    private final Map<ConfigurationPropertyName, ValueDefault> valueDefaults = new ConcurrentHashMap<>();
 
     private final ThreadLocal<Boolean> suppressed = ThreadLocal.withInitial(() -> Boolean.FALSE);
 
@@ -73,7 +77,7 @@ public final class ConfigUsageTracker implements Consumer<ConfigurationProperty>
         {
             return;
         }
-        String name = property.getName().toString();
+        ConfigurationPropertyName name = property.getName();
         Access access = this.accesses.computeIfAbsent(name, (n) -> new Access(this.startupCompleted != null));
         access.count.incrementAndGet();
         ConfigurationPropertySource source = property.getSource();
@@ -104,8 +108,14 @@ public final class ConfigUsageTracker implements Consumer<ConfigurationProperty>
         }
     }
 
-    void registerValueReference(String name, String location, @Nullable String defaultValue, @Nullable Class<?> type)
+    void registerValueReference(String key, String location, @Nullable String defaultValue,
+            @Nullable TypeDescriptor type)
     {
+        ConfigurationPropertyName name = toName(key);
+        if (name == null)
+        {
+            return;
+        }
         this.valueReferences.computeIfAbsent(name, (n) -> Collections.synchronizedSet(new LinkedHashSet<>()))
                 .add(location);
         if (defaultValue != null)
@@ -128,17 +138,41 @@ public final class ConfigUsageTracker implements Consumer<ConfigurationProperty>
         return this.startupCompleted;
     }
 
-    Map<String, Access> getAccesses()
+    /**
+     * Convert a property name as written in code or configuration to a {@link ConfigurationPropertyName}, also when
+     * it is not in canonical form, such as {@code app.camelCase} or {@code app.snake_case}.
+     * @param name the name
+     * @return the name, or {@code null} if it cannot be represented
+     */
+    static @Nullable ConfigurationPropertyName toName(String name)
+    {
+        ConfigurationPropertyName canonical = ConfigurationPropertyName.ofIfValid(name);
+        if (canonical != null)
+        {
+            return canonical;
+        }
+        try
+        {
+            ConfigurationPropertyName adapted = ConfigurationPropertyName.adapt(name, '.');
+            return adapted.isEmpty() ? null : adapted;
+        }
+        catch (RuntimeException ex)
+        {
+            return null;
+        }
+    }
+
+    Map<ConfigurationPropertyName, Access> getAccesses()
     {
         return Collections.unmodifiableMap(this.accesses);
     }
 
-    Map<String, Set<String>> getValueReferences()
+    Map<ConfigurationPropertyName, Set<String>> getValueReferences()
     {
         return Collections.unmodifiableMap(this.valueReferences);
     }
 
-    Map<String, ValueDefault> getValueDefaults()
+    Map<ConfigurationPropertyName, ValueDefault> getValueDefaults()
     {
         return Collections.unmodifiableMap(this.valueDefaults);
     }
@@ -147,9 +181,9 @@ public final class ConfigUsageTracker implements Consumer<ConfigurationProperty>
      * A default from a {@code @Value("${key:default}")} expression.
      *
      * @param value the default text
-     * @param type the type of the injection point, or {@code null} if unknown
+     * @param type the type of the injection point, including its annotations, or {@code null} if unknown
      */
-    record ValueDefault(String value, @Nullable Class<?> type)
+    record ValueDefault(String value, @Nullable TypeDescriptor type)
     {
     }
 

@@ -13,3 +13,5 @@ First release.
 - Startup log report (`config-reporter.log.mode`: `OFF`, `SUMMARY`, `CHANGES`, `FULL`).
 - `configusage` actuator endpoint with a live report.
 - Masking of sensitive values (`config-reporter.show-values`).
+- `unbound` status for properties under a `@ConfigurationProperties` prefix that match no property of the bean.
+- Properties injected with `@Value` into a created bean count as used (`REFERENCED`), also when the lookup bypasses tracking.

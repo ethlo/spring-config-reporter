@@ -52,12 +52,14 @@ public record ConfigUsageReport(Instant generatedAt, @Nullable Instant startupCo
      * @param referencedBy {@code @Value} expressions that reference the property
      * @param deprecation deprecation details from metadata, if deprecated
      * @param description short description from metadata, if any
+     * @param note explanation of the usage, for example which {@code @ConfigurationProperties} class ignores an
+     *        unbound property, or {@code null}
      */
     public record PropertyReport(String name, @Nullable String value, @Nullable String rawValue, boolean used,
             Usage usage, long accessCount, @Nullable String source, @Nullable String origin,
             List<SourceValue> shadowed, @Nullable DefaultValue classpathDefault, @Nullable DefaultValue codeDefault,
             DefaultStatus status, List<String> referencedBy, CodeDefaults.@Nullable Deprecation deprecation,
-            @Nullable String description)
+            @Nullable String description, @Nullable String note)
     {
     }
 
@@ -75,11 +77,13 @@ public record ConfigUsageReport(Instant generatedAt, @Nullable Instant startupCo
     /**
      * A default value and whether the effective value matches it.
      *
-     * @param value the default, possibly masked
+     * @param value the default with placeholders resolved, possibly masked
+     * @param rawValue the default as written, if it differs from {@code value} because it contains placeholders,
+     *        possibly masked
      * @param source where the default comes from
      * @param matches whether the effective value is equivalent to the default
      */
-    public record DefaultValue(@Nullable String value, String source, boolean matches)
+    public record DefaultValue(@Nullable String value, @Nullable String rawValue, String source, boolean matches)
     {
     }
 
@@ -99,10 +103,24 @@ public record ConfigUsageReport(Instant generatedAt, @Nullable Instant startupCo
         ACCESSED_AFTER_STARTUP,
 
         /**
+         * No lookup was recorded, but a bean that was created injects the property with
+         * {@code @Value}. This covers lookups that bypass tracking, such as names that are
+         * not in canonical form ({@code ${app.camelCase}}).
+         */
+        REFERENCED,
+
+        /**
          * The property is consumed while Spring Boot loads config data, before tracking
          * starts.
          */
         ASSUMED,
+
+        /**
+         * No lookup was recorded, and the name is under the prefix of a
+         * {@code @ConfigurationProperties} bean that has no matching property, so binding
+         * ignored it. Usually a typo or a property that was removed from the code.
+         */
+        UNBOUND,
 
         /**
          * No lookup was recorded.

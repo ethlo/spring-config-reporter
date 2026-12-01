@@ -4,6 +4,7 @@ import java.beans.PropertyDescriptor;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.Parameter;
 import java.nio.charset.StandardCharsets;
@@ -32,10 +33,13 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 import org.springframework.boot.context.properties.bind.Name;
 import org.springframework.boot.context.properties.source.ConfigurationPropertyName;
 import org.springframework.boot.convert.DurationStyle;
+import org.springframework.core.MethodParameter;
+import org.springframework.core.convert.TypeDescriptor;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.util.ClassUtils;
 import org.springframework.util.ObjectUtils;
+import org.springframework.util.ReflectionUtils;
 
 /**
  * Resolves in-code default values from three places: live introspection of
@@ -47,11 +51,11 @@ final class CodeDefaults
 {
     private static final int MAX_DEPTH = 6;
 
-    private final Map<String, CodeDefault> defaults = new LinkedHashMap<>();
+    private final Map<ConfigurationPropertyName, CodeDefault> defaults = new LinkedHashMap<>();
 
-    private final Map<String, Deprecation> deprecations = new LinkedHashMap<>();
+    private final Map<ConfigurationPropertyName, Deprecation> deprecations = new LinkedHashMap<>();
 
-    private final Map<String, String> descriptions = new LinkedHashMap<>();
+    private final Map<ConfigurationPropertyName, String> descriptions = new LinkedHashMap<>();
 
     private final ClassLoader classLoader;
 
@@ -61,7 +65,8 @@ final class CodeDefaults
     }
 
     static CodeDefaults load(ClassLoader classLoader, Collection<ConfigUsageBeanPostProcessor.PropertiesClass> classes,
-            Map<String, ConfigUsageTracker.ValueDefault> valueDefaults, Map<String, Set<String>> valueReferences)
+            Map<ConfigurationPropertyName, ConfigUsageTracker.ValueDefault> valueDefaults,
+            Map<ConfigurationPropertyName, Set<String>> valueReferences)
     {
         CodeDefaults result = new CodeDefaults(classLoader);
         result.loadMetadata();
@@ -85,19 +90,19 @@ final class CodeDefaults
     }
 
     @Nullable
-    CodeDefault get(String name)
+    CodeDefault get(ConfigurationPropertyName name)
     {
         return this.defaults.get(name);
     }
 
     @Nullable
-    Deprecation getDeprecation(String name)
+    Deprecation getDeprecation(ConfigurationPropertyName name)
     {
         return this.deprecations.get(name);
     }
 
     @Nullable
-    String getDescription(String name)
+    String getDescription(ConfigurationPropertyName name)
     {
         return this.descriptions.get(name);
     }
@@ -140,7 +145,9 @@ final class CodeDefaults
 
     private void addMetadata(ConfigurationMetadataProperty property)
     {
-        String id = property.getId();
+        ConfigurationPropertyName id = (property.getId() != null)
+                ? ConfigUsageTracker.toName(property.getId())
+                : null;
         if (id == null)
         {
             return;
@@ -148,8 +155,9 @@ final class CodeDefaults
         Object defaultValue = property.getDefaultValue();
         if (defaultValue != null)
         {
+            Class<?> type = resolveType(property.getType());
             this.defaults.putIfAbsent(id, new CodeDefault(defaultValue, "spring-configuration-metadata.json",
-                    resolveType(property.getType())));
+                    (type != null) ? TypeDescriptor.valueOf(type) : null));
         }
         if (property.getDescription() != null)
         {
@@ -212,11 +220,12 @@ final class CodeDefaults
                 continue;
             }
             String name = join(prefix, DataObjectPropertyName.toDashedForm(descriptor.getName()));
+            ConfigurationPropertyName key = ConfigUsageTracker.toName(name);
             if (isLeaf(value))
             {
-                if (!isEmptyContainer(value))
+                if (key != null && !isEmptyContainer(value))
                 {
-                    this.defaults.put(name, new CodeDefault(value, location, descriptor.getPropertyType()));
+                    this.defaults.put(key, new CodeDefault(value, location, typeOf(instance.getClass(), descriptor)));
                 }
             }
             else if (!(value instanceof Map) && isApplicationType(value.getClass()))
@@ -243,16 +252,29 @@ final class CodeDefaults
             String simpleName = (nameAnnotation != null) ? nameAnnotation.value() : parameter.getName();
             String name = join(prefix, DataObjectPropertyName.toDashedForm(simpleName));
             DefaultValue defaultValue = parameter.getAnnotation(DefaultValue.class);
-            if (defaultValue != null && defaultValue.value().length > 0)
+            ConfigurationPropertyName key = ConfigUsageTracker.toName(name);
+            if (key != null && defaultValue != null && defaultValue.value().length > 0)
             {
-                this.defaults.put(name,
-                        new CodeDefault(String.join(",", defaultValue.value()), location, parameter.getType()));
+                // The descriptor carries annotations such as @DurationUnit, which decide what a plain number means
+                this.defaults.put(key, new CodeDefault(String.join(",", defaultValue.value()), location,
+                        new TypeDescriptor(MethodParameter.forParameter(parameter))));
             }
             else if (!BeanUtils.isSimpleProperty(parameter.getType()) && isApplicationType(parameter.getType()))
             {
                 introspectConstructor(parameter.getType(), name, location, depth + 1);
             }
         }
+    }
+
+    // The field carries annotations such as @DurationUnit, which decide what a plain number means
+    private static TypeDescriptor typeOf(Class<?> owner, PropertyDescriptor descriptor)
+    {
+        Field field = ReflectionUtils.findField(owner, descriptor.getName());
+        if (field != null && field.getType() == descriptor.getPropertyType())
+        {
+            return new TypeDescriptor(field);
+        }
+        return TypeDescriptor.valueOf(descriptor.getPropertyType());
     }
 
     private @Nullable Class<?> resolveType(@Nullable String typeName)
@@ -364,7 +386,7 @@ final class CodeDefaults
         return String.valueOf(value);
     }
 
-    record CodeDefault(Object value, String source, @Nullable Class<?> type)
+    record CodeDefault(Object value, String source, @Nullable TypeDescriptor type)
     {
     }
 

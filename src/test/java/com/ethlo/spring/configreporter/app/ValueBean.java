@@ -19,6 +19,13 @@ public class ValueBean
     @Value("${app.enabled:true}")
     private boolean enabled;
 
+    // Not in canonical form, so the lookup bypasses the configuration property sources
+    @Value("${app.camelCase:x}")
+    private String camelCase;
+
+    @Value("${app.database}")
+    private String database;
+
     private final String other;
 
     private String mode;
