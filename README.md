@@ -118,4 +118,4 @@ Requires Java 17 or later. Built against Spring Boot 4.0.x and tested on 4.0 and
 
 ## Releasing
 
-Push a tag `vX.Y.Z`. The release workflow sets the version from the tag, signs and publishes to Maven Central, and updates the version in this README. See [CHANGELOG.md](CHANGELOG.md).
+Push a tag `vX.Y.Z`. The release workflow sets the version from the tag, signs and publishes to Maven Central, and updates the version in this README.
