@@ -2,7 +2,7 @@
 
 All notable changes to Spring Config Reporter. Versions follow [semantic versioning](https://semver.org/).
 
-## 1.0.0 (unreleased)
+## 0.1.0 (unreleased)
 
 First release.
 
