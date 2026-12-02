@@ -17,7 +17,7 @@ No code or annotations needed: add the dependency and it activates through Sprin
 <dependency>
     <groupId>com.ethlo.spring</groupId>
     <artifactId>spring-config-reporter</artifactId>
-    <version>1.0.0</version>
+    <version>0.1.0</version>
 </dependency>
 ```
 
