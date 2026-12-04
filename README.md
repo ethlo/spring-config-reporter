@@ -1,6 +1,6 @@
 # Spring Config Reporter
 [![Maven Central](https://img.shields.io/maven-central/v/com.ethlo.spring/spring-config-reporter.svg)](https://search.maven.org/artifact/com.ethlo.spring/spring-config-reporter)
-[![License](https://img.shields.io/github/license/ethlo/spring-config-reporter)](LICENSE)
+[![License](https://img.shields.io/github/license/ethlo/spring-config-reporter)](LICENSE) 
 [![Build](https://github.com/ethlo/spring-config-reporter/actions/workflows/build.yml/badge.svg)](https://github.com/ethlo/spring-config-reporter/actions/workflows/build.yml)
 
 Drop-in Spring Boot 4.x library that tells you, for every configuration property your application loads:
